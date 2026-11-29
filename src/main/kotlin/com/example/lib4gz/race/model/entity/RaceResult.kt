@@ -37,6 +37,10 @@ data class RaceResult(
     @Column(nullable = false)
     val seed: Long,
 
+    /** The gold this finish paid into the wallet: 0 past the daily limit, never over the most per race. */
+    @Column(nullable = false)
+    val gold: Int = 0,
+
     @Column(name = "created_at", nullable = false, updatable = false)
     val createdAt: Long = Instant.now().toEpochMilli()
 )

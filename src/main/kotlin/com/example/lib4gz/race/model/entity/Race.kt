@@ -57,6 +57,10 @@ data class Race(
     @Column(name = "wrong_count", nullable = false)
     val wrongCount: Int = 0,
 
+    /** Gold the right answers earned, each at its own time. Added to by `RaceRepo.answer`; a finish pays it out within the limits. */
+    @Column(nullable = false)
+    val gold: Int = 0,
+
     @Column(name = "last_correct")
     val lastCorrect: Boolean? = null,
 

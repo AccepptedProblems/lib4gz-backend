@@ -39,4 +39,7 @@ interface RaceResultRepo : JpaRepository<RaceResult, String> {
     fun findTopByUserIdAndCourseIdAndModuleIdOrderByFinishMsAscCreatedAtAsc(
         userId: String, courseId: String, moduleId: String
     ): RaceResult?
+
+    /** The person's results in the course, every scope, saved at or after [since] (epoch ms). */
+    fun countByUserIdAndCourseIdAndCreatedAtGreaterThanEqual(userId: String, courseId: String, since: Long): Long
 }

@@ -14,15 +14,39 @@ entity and its table differ.
 - Never edit a migration that has been deployed. Add the next version.
 - Write a migration so it is safe on a database baselined at V1, which is only assumed to
   match it: guard each change with `IF EXISTS`, as V2 and V3 do.
+- Every new table turns row level security on, never `FORCE` and with no policy, in the
+  migration that creates it, as V10 and V11 do. `RowLevelSecurityDatabaseTest.kt` in the
+  check below fails when a table of the schema has it off or forced, when a table carries a
+  policy, and when the schema holds a view, materialized view or foreign table.
+- `spring.flyway.postgresql.transactional-lock: false` in `application.yaml` lets a
+  migration alter `flyway_schema_history`, and puts a migration and its history row in one
+  transaction. Removing it makes V12 fail on every fresh database. It needs a direct or
+  session-mode connection to the database, never a transaction-mode pooler.
+- A migration that alters a table the live site uses holds that table locked until it
+  commits. Apply one at a quiet hour and from a stable connection.
 
 ## Gotchas
 
 - `./gradlew bootRun` connects to the real Supabase database and applies any pending
   migration to it at startup.
 - `./gradlew test` touches no database, so it does not check a migration.
+- A migration can hold a one-time change of data: `V9__race_gold.sql` pays gold for every
+  race result saved before it. Such a file must reach a database only together with the
+  code of its release, so no `bootRun` while it waits on disk. Before a release,
+  only a migration that changes nothing the deployed server reads or writes sits in this
+  folder: an empty table or column, row level security on a table that server does not
+  use (V10, V11), or row level security not forced on every table the server's role owns,
+  which leaves that role outside it (V12). `V9__race_gold.sql` is here because it has already run on the real database; it
+  must never be edited. A statement that pays or moves data waits in the pending-migrations
+  folder under `plans` until the release. `V13__race_gold_catch_up.sql` and
+  `V14__race_looks_copy.sql` came from there with the release of Lightning Kart's gold, Garage
+  and Lucky Draw: each ran once, and neither is ever edited or run by hand.
+- A migration that a local `bootRun` has applied to the real database counts as deployed:
+  never edit it afterwards.
 - The check below refuses to migrate unless the datasource Spring resolved is on localhost or
   127.0.0.1 (`MigrationCheckGuard.kt`). It also runs `race/service/RaceDatabaseTest.kt` and
-  `auth/service/RefreshTokenDatabaseTest.kt`, which write rows.
+  `auth/service/RefreshTokenDatabaseTest.kt`, which write rows, and
+  `RowLevelSecurityDatabaseTest.kt`, which reads the catalog.
 - The check below proves the entities match the tables. It does not prove a changed check
   constraint: read that one by eye.
 - Every unique constraint on Supabase carries a Hibernate-generated name (`uk...`), not the

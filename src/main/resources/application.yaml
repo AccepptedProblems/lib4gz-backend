@@ -23,6 +23,12 @@ spring:
     # failing; later migrations then run on top. An empty database runs V1 like any other migration.
     baseline-on-migrate: true
     baseline-version: 1
+    # Flyway's lock is a session lock held by the connection that runs the migrations. Its default,
+    # a transaction lock, keeps a second connection idle in a transaction that has read
+    # flyway_schema_history, so a migration that alters that table (V12) waits on Flyway itself
+    # until its lock_timeout and fails.
+    postgresql:
+      transactional-lock: false
 
   jpa:
     hibernate:
@@ -82,3 +88,59 @@ application:
     boost-seconds: 5
     double-multiplier: 1.7
     max-questions: 48           # must cover the game's rows per lap times laps (24 today)
+    # Gold, paid per right answer and kept per person, per course, per game (game_wallets).
+    gold:
+      max: 10                   # a right answer at or under full-pay-ms
+      min: 5                    # a right answer at the end of the countdown, or with no time sent
+      full-pay-ms: 4000
+      countdown-ms: 10000       # the game's question countdown (questionCountdownS)
+      max-per-race: 240         # 10 gold times the game's 24 questions a race
+      paid-races-per-day: 5     # per person, per course
+      zone: Asia/Ho_Chi_Minh    # the day turns over at midnight here
+    # Every driver and kart, by the id in the game's look/catalogue.ts: a new item needs both.
+    # A starter is owned by everyone in every course; only an owned item may be saved as a look.
+    # The other tiers are what Lucky Draw gives, each tab drawing among the items of its kind.
+    # An id is never renamed once it ships: race_items rows hold it.
+    items:
+      - { id: chr_bolt, kind: character, tier: starter }
+      - { id: chr_nova, kind: character, tier: starter }
+      - { id: chr_pip, kind: character, tier: starter }
+      - { id: chr_rex, kind: character, tier: starter }
+      - { id: krt_classic, kind: kart, tier: starter }
+      - { id: krt_rocket, kind: kart, tier: starter }
+      - { id: krt_tank, kind: kart, tier: starter }
+      - { id: chr_ember, kind: character, tier: common }
+      - { id: chr_frost, kind: character, tier: common }
+      - { id: chr_luna, kind: character, tier: common }
+      - { id: chr_coral, kind: character, tier: common }
+      - { id: chr_dash, kind: character, tier: common }
+      - { id: chr_moss, kind: character, tier: common }
+      - { id: chr_blaze, kind: character, tier: common }
+      - { id: chr_tusk, kind: character, tier: common }
+      - { id: chr_ace, kind: character, tier: rare }
+      - { id: chr_mika, kind: character, tier: rare }
+      - { id: chr_orbit, kind: character, tier: rare }
+      - { id: chr_bones, kind: character, tier: legendary }
+      - { id: krt_sunny, kind: kart, tier: common }
+      - { id: krt_mint, kind: kart, tier: common }
+      - { id: krt_grape, kind: kart, tier: common }
+      - { id: krt_comet, kind: kart, tier: common }
+      - { id: krt_inferno, kind: kart, tier: common }
+      - { id: krt_night, kind: kart, tier: common }
+      - { id: krt_desert, kind: kart, tier: common }
+      - { id: krt_steel, kind: kart, tier: common }
+      - { id: krt_bumble, kind: kart, tier: rare }
+      - { id: krt_hotrod, kind: kart, tier: rare }
+      - { id: krt_tubby, kind: kart, tier: rare }
+      - { id: krt_boneshaker, kind: kart, tier: legendary }
+    # Lucky Draw, per person, per course, per tab (character, kart).
+    draw:
+      price-one: 100
+      price-ten: 900
+      legendary-chance: 60      # out of 10,000: 0.6%
+      rare-chance: 510          # out of 10,000: 5.1%, so a roll under 570 is Rare or better
+      rare-within: 10           # a Rare or better at the latest on the 10th draw since the last one
+      legendary-within: 90      # a Legendary at the latest on the 90th draw since the last one
+      refund-common: 10         # gold for a draw of an item already owned
+      refund-rare: 50
+      refund-legendary: 150

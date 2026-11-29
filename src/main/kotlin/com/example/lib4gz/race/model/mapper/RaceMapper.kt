@@ -4,6 +4,7 @@ import com.example.lib4gz.auth.model.entity.User
 import com.example.lib4gz.race.model.entity.RaceQuestion
 import com.example.lib4gz.race.model.entity.RaceResult
 import com.example.lib4gz.race.model.payload.LeaderboardRow
+import com.example.lib4gz.race.model.payload.RaceLook
 import com.example.lib4gz.race.model.payload.RaceQuestionResponse
 import com.example.lib4gz.race.model.payload.RaceResultResponse
 import org.springframework.stereotype.Component
@@ -27,7 +28,7 @@ class RaceMapper {
         updatedAt = question.updatedAt
     )
 
-    fun toResponse(result: RaceResult, answerKey: List<Int?>) = RaceResultResponse(
+    fun toResponse(result: RaceResult, answerKey: List<Int?>, goldLimitReached: Boolean) = RaceResultResponse(
         id = result.id,
         userId = result.userId,
         courseId = result.courseId,
@@ -37,15 +38,20 @@ class RaceMapper {
         wrongCount = result.wrongCount,
         seed = result.seed,
         createdAt = result.createdAt,
-        answerKey = answerKey
+        answerKey = answerKey,
+        gold = result.gold,
+        goldLimitReached = goldLimitReached
     )
 
-    /** [user] is null only for a result whose user row is gone; the row then shows the id. */
-    fun toRow(result: RaceResult, user: User?) = LeaderboardRow(
+    /**
+     * [user] is null only for a result whose user row is gone; the row then shows the id. [look] is the
+     * racer's look in the result's course, null when none is saved there.
+     */
+    fun toRow(result: RaceResult, user: User?, look: RaceLook?) = LeaderboardRow(
         userId = result.userId,
         username = user?.username ?: result.userId,
         name = user?.let { it.name.ifBlank { it.username } } ?: result.userId,
-        appearance = user?.raceAppearance,
+        appearance = look,
         finishMs = result.finishMs,
         correctCount = result.correctCount,
         wrongCount = result.wrongCount,
