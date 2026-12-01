@@ -25,7 +25,6 @@ import com.example.lib4gz.race.model.payload.LeaderboardResponse
 import com.example.lib4gz.race.model.payload.RaceLook
 import com.example.lib4gz.race.model.payload.RaceQuestionResponse
 import com.example.lib4gz.race.model.payload.RaceResultResponse
-import com.example.lib4gz.race.model.payload.ReplaceRaceQuestionsRequest
 import com.example.lib4gz.race.model.payload.SaveLookRequest
 import com.example.lib4gz.race.model.payload.StartRaceRequest
 import com.example.lib4gz.race.model.payload.StartRaceResponse
@@ -55,8 +54,6 @@ import java.util.Random
 interface RaceService {
 
     fun listQuestions(courseId: String, userId: String): Flux<RaceQuestionResponse>
-
-    fun replaceQuestions(courseId: String, userId: String, request: ReplaceRaceQuestionsRequest): Flux<RaceQuestionResponse>
 
     fun addQuestions(courseId: String, userId: String, request: AddGameQuestionsRequest): Flux<RaceQuestionResponse>
 
@@ -161,59 +158,6 @@ class RaceServiceImpl(
             .subscribeOn(Schedulers.boundedElastic())
     }
 
-    override fun replaceQuestions(
-        courseId: String,
-        userId: String,
-        request: ReplaceRaceQuestionsRequest
-    ): Flux<RaceQuestionResponse> {
-        return Mono.fromCallable {
-            requireTeacher(courseId, userId)
-            val moduleIds = moduleRepo.findByCourse_Id(courseId).map { it.id }.toSet()
-            val seenIds = mutableSetOf<String>()
-            request.questions.forEachIndexed { index, item ->
-                validate("Question ${index + 1}", item.content, item.options, item.correctIndex, newRules = false)
-                if (item.moduleId !in moduleIds) {
-                    throw BadRequestException("Question ${index + 1} is assigned to a module that is not in this course.")
-                }
-                if (item.id != null && !seenIds.add(item.id)) {
-                    throw BadRequestException("Question ${index + 1} is listed twice.")
-                }
-            }
-
-            transactionTemplate.execute {
-                val existing = raceQuestionRepo.findByCourseId(courseId).associateBy { it.id }
-                val keptIds = request.questions.mapNotNull { it.id }.toSet()
-                existing.values.filter { it.id !in keptIds }.forEach { raceQuestionRepo.delete(it) }
-
-                val questions = request.questions.mapIndexed { index, item ->
-                    val options = item.options.map { mapOf("text" to it) }
-                    if (item.id == null) {
-                        RaceQuestion(
-                            courseId = courseId,
-                            moduleId = item.moduleId,
-                            content = item.content,
-                            options = options,
-                            correctIndex = item.correctIndex,
-                            orderIndex = index
-                        )
-                    } else {
-                        val question = existing[item.id] ?: throw BadRequestException(
-                            "Question ${index + 1} is no longer in this course's bank. Reload the page and save again."
-                        )
-                        question.moduleId = item.moduleId
-                        question.content = item.content
-                        question.options = options
-                        question.correctIndex = item.correctIndex
-                        question.orderIndex = index
-                        question
-                    }
-                }
-                raceQuestionRepo.saveAll(questions).map { raceMapper.toResponse(it, teacher = true) }
-            }!!
-        }.flatMapMany { Flux.fromIterable(it) }
-            .subscribeOn(Schedulers.boundedElastic())
-    }
-
     override fun addQuestions(courseId: String, userId: String, request: AddGameQuestionsRequest): Flux<RaceQuestionResponse> {
         return Mono.fromCallable {
             requireTeacher(courseId, userId)
@@ -229,7 +173,7 @@ class RaceServiceImpl(
                 if (draft == null) {
                     throw BadRequestException("$label is empty.")
                 }
-                draft to validate(label, draft.content, draft.options, draft.correctIndex, newRules = true)
+                draft to validate(label, draft.content, draft.options, draft.correctIndex)
             }
 
             transactionTemplate.execute {
@@ -261,7 +205,7 @@ class RaceServiceImpl(
         return Mono.fromCallable {
             requireTeacher(courseId, userId)
             requireModule(courseId, request.moduleId)
-            val correctIndex = validate("This question", request.content, request.options, request.correctIndex, newRules = true)
+            val correctIndex = validate("This question", request.content, request.options, request.correctIndex)
 
             transactionTemplate.execute {
                 val question = findQuestion(courseId, questionId)
@@ -306,29 +250,27 @@ class RaceServiceImpl(
     }
 
     /**
-     * The checks of one question; returns its `correctIndex`, never null. [newRules] is the three
-     * game-questions calls: at most [NEW_OPTIONS] options, the length caps and no option twice. The old
-     * whole-bank save keeps 2 to [OLD_SAVE_OPTIONS] options and no caps, so it can still send back
-     * what is stored. `options` may hold a JSON null despite its type, so the checks are null-safe.
+     * The checks of one question; returns its `correctIndex`, never null: at most [NEW_OPTIONS]
+     * options, the length caps and no option twice. `options` may hold a JSON null despite its type,
+     * so the checks are null-safe.
      */
-    private fun validate(label: String, content: String, options: List<String?>, correctIndex: Int?, newRules: Boolean): Int {
-        val maxOptions = if (newRules) NEW_OPTIONS else OLD_SAVE_OPTIONS
+    private fun validate(label: String, content: String, options: List<String?>, correctIndex: Int?): Int {
         if (content.isBlank()) {
             throw BadRequestException("$label has no text.")
         }
-        if (newRules && content.trim().length > MAX_TEXT_LENGTH) {
+        if (content.trim().length > MAX_TEXT_LENGTH) {
             throw BadRequestException("$label is longer than ${grouped(MAX_TEXT_LENGTH)} characters.")
         }
-        if (options.size !in 2..maxOptions) {
-            throw BadRequestException("$label needs between 2 and $maxOptions options; it has ${options.size}.")
+        if (options.size !in 2..NEW_OPTIONS) {
+            throw BadRequestException("$label needs between 2 and $NEW_OPTIONS options; it has ${options.size}.")
         }
         if (options.any { it.isNullOrBlank() }) {
             throw BadRequestException("$label has an empty option.")
         }
-        if (newRules && options.any { it!!.trim().length > MAX_OPTION_LENGTH }) {
+        if (options.any { it!!.trim().length > MAX_OPTION_LENGTH }) {
             throw BadRequestException("$label has an option longer than ${grouped(MAX_OPTION_LENGTH)} characters.")
         }
-        if (newRules && options.map { it!!.trim() }.toSet().size < options.size) {
+        if (options.map { it!!.trim() }.toSet().size < options.size) {
             throw BadRequestException("$label has the same option twice.")
         }
         if (correctIndex == null || correctIndex !in options.indices) {
@@ -627,8 +569,6 @@ class RaceServiceImpl(
         const val MAX_OPTION_LENGTH = 200
         /** The most options a question takes on the Add and the change. */
         const val NEW_OPTIONS = 4
-        /** The most options the old whole-bank save takes, for the web app deployed before the Add. */
-        const val OLD_SAVE_OPTIONS = 6
         val JSON = jacksonObjectMapper()
     }
 }

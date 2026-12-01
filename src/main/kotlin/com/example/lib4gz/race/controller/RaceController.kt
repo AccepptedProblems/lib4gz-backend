@@ -12,7 +12,6 @@ import com.example.lib4gz.race.model.payload.LeaderboardResponse
 import com.example.lib4gz.race.model.payload.RaceLook
 import com.example.lib4gz.race.model.payload.RaceQuestionResponse
 import com.example.lib4gz.race.model.payload.RaceResultResponse
-import com.example.lib4gz.race.model.payload.ReplaceRaceQuestionsRequest
 import com.example.lib4gz.race.model.payload.SaveLookRequest
 import com.example.lib4gz.race.model.payload.StartRaceRequest
 import com.example.lib4gz.race.model.payload.StartRaceResponse
@@ -39,24 +38,14 @@ class RaceController(
     private val raceService: RaceService
 ) {
 
-    // The course's bank, for every game. The two race-questions addresses serve the web app deployed
-    // before the game-questions calls, until the clean-up after phase 2's release.
+    // The course's bank, for every game.
 
-    @GetMapping("/courses/{courseId}/game-questions", "/courses/{courseId}/race-questions")
+    @GetMapping("/courses/{courseId}/game-questions")
     fun listQuestions(
         @PathVariable courseId: String,
         @RequestHeader(PZRequestHeader.USER_ID) userId: String
     ): Flux<RaceQuestionResponse> {
         return raceService.listQuestions(courseId, userId)
-    }
-
-    @PutMapping("/courses/{courseId}/race-questions")
-    fun replaceQuestions(
-        @PathVariable courseId: String,
-        @RequestBody request: ReplaceRaceQuestionsRequest,
-        @RequestHeader(PZRequestHeader.USER_ID) userId: String
-    ): Flux<RaceQuestionResponse> {
-        return raceService.replaceQuestions(courseId, userId, request)
     }
 
     @PostMapping("/courses/{courseId}/game-questions")
@@ -89,9 +78,9 @@ class RaceController(
         return raceService.deleteQuestion(courseId, questionId, userId)
     }
 
-    // Each race call answers on its address under the game and, until the clean-up after phase 2's release, on its old one.
+    // Each race call answers on its address under the game.
 
-    @PostMapping("/courses/{courseId}/games/lightning-kart/races", "/courses/{courseId}/races")
+    @PostMapping("/courses/{courseId}/games/lightning-kart/races")
     @ResponseStatus(HttpStatus.CREATED)
     fun startRace(
         @PathVariable courseId: String,
@@ -101,7 +90,7 @@ class RaceController(
         return raceService.startRace(courseId, userId, request)
     }
 
-    @PostMapping("/courses/{courseId}/games/lightning-kart/races/{raceId}/answers", "/courses/{courseId}/races/{raceId}/answers")
+    @PostMapping("/courses/{courseId}/games/lightning-kart/races/{raceId}/answers")
     fun answer(
         @PathVariable courseId: String,
         @PathVariable raceId: String,
@@ -111,7 +100,7 @@ class RaceController(
         return raceService.answer(courseId, raceId, userId, request)
     }
 
-    @PostMapping("/courses/{courseId}/games/lightning-kart/races/{raceId}/finish", "/courses/{courseId}/races/{raceId}/finish")
+    @PostMapping("/courses/{courseId}/games/lightning-kart/races/{raceId}/finish")
     @ResponseStatus(HttpStatus.CREATED)
     fun finishRace(
         @PathVariable courseId: String,
@@ -122,7 +111,7 @@ class RaceController(
         return raceService.finishRace(courseId, raceId, userId, request)
     }
 
-    @GetMapping("/courses/{courseId}/games/lightning-kart/leaderboard", "/courses/{courseId}/race-leaderboard")
+    @GetMapping("/courses/{courseId}/games/lightning-kart/leaderboard")
     fun leaderboard(
         @PathVariable courseId: String,
         @RequestParam(required = false) moduleId: String?,

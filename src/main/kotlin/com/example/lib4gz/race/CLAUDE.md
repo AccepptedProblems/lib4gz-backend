@@ -16,16 +16,13 @@ items and the draw log), `service/LuckyDraw.kt` (the decision of a draw).
 - The game's own calls live under `/v1/courses/{courseId}/games/lightning-kart/`: `races`,
   `races/{raceId}/answers`, `races/{raceId}/finish`, `leaderboard`, `wallet`, `look` and `draws`.
   A new call of the game goes under that prefix. The bank stays at `/v1/courses/{courseId}/game-questions`:
-  it belongs to the course and serves every game. `GET` and `PUT .../race-questions` answer for
-  the web app deployed before the move (the `GET` as a second mapping of the list), until that
-  web app is retired. The four old addresses (`/v1/courses/{courseId}/races...` and
-  `race-leaderboard`) are second mappings on the same methods, kept for the same web app.
+  it belongs to the course and serves every game.
 - Access uses the same two helpers as `courses/`: `isEnrolledInCourse` reads the bank, starts a
   race, reads the leaderboard and the wallet, saves a look and draws; `isTeacherInCourse` also reads it
-  (with the keys) and is checked first by every bank write (add, change, delete, the old whole-bank save).
-- A key leaves the server in four places only: the bank's `GET` to a teacher of the course, the
-  replies to the `POST` and to the `PUT /{questionId}` (a teacher's), the reply to the old whole-bank
-  `PUT`, and the reply to a successful finish of the caller's own race.
+  (with the keys) and is checked first by every bank write (add, change, delete).
+- A key leaves the server in three places only: the bank's `GET` to a teacher of the course, the
+  replies to the `POST` and to the `PUT /{questionId}` (a teacher's), and the reply to a successful
+  finish of the caller's own race.
   That reply's `answerKey` holds the key of the first `MAX_SHOWN_KEYS` questions judged wrong
   only, null at every other question number. Anyone else's question list has no options and no
   `correctIndex`, since the options in typed order show the key. Start and answer replies carry
@@ -141,12 +138,6 @@ items and the draw log), `service/LuckyDraw.kt` (the decision of a draw).
 - An Add places its questions after the highest shown `orderIndex`, read with no lock: two Adds
   at once can share places, and the list then orders them by `createdAt`. The module of an Add or
   a change is checked outside the transaction.
-- The old `PUT .../race-questions` still replaces the whole bank in one transaction: an item with
-  an id updates that question, an item without one creates it, and a question whose id is absent
-  from the request is hidden. An id the course no longer holds is a 400, not a create. `orderIndex`
-  is the item's position in the request. It keeps 2 to `OLD_SAVE_OPTIONS` options, no length cap,
-  and stores text as sent. It goes when the web app deployed before phase 2's release is retired. Do not use it from new
-  code.
 - `RaceQuestion`, `Race` and `RaceResult` hold `courseId`, `moduleId` and `userId` as plain
   ids, not relations. A course or module delete in `courses/` hides the game questions under it
   with `hideByCourseId` or `hideByModuleId`, in the parent's own transaction.
@@ -157,9 +148,7 @@ items and the draw log), `service/LuckyDraw.kt` (the decision of a draw).
 - The bank bumps no freshness token; `common/freshness/` does not know these entities. Do not
   add them.
 - The leaderboard reads each racer's look from `race_garages` for that course, in one query
-  per page. Nothing in this module reads `users.race_appearance`: `PATCH /v1/users/me` in
-  `auth/` still writes it and the profile calls still return it, for the web app deployed
-  before the move.
+  per page. Nothing in the application reads or writes `users.race_appearance`.
 
 ## Gotchas
 

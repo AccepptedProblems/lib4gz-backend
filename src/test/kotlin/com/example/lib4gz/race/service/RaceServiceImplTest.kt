@@ -22,9 +22,7 @@ import com.example.lib4gz.race.model.payload.ChangeGameQuestionRequest
 import com.example.lib4gz.race.model.payload.GameQuestionDraft
 import com.example.lib4gz.race.model.payload.AnswerResponse
 import com.example.lib4gz.race.model.payload.FinishRaceRequest
-import com.example.lib4gz.race.model.payload.RaceQuestionItem
 import com.example.lib4gz.race.model.payload.StartRaceRequest
-import com.example.lib4gz.race.model.payload.ReplaceRaceQuestionsRequest
 import com.example.lib4gz.race.repo.RaceQuestionRepo
 import com.example.lib4gz.race.repo.RaceRepo
 import com.example.lib4gz.race.repo.RaceResultRepo
@@ -118,95 +116,6 @@ class RaceServiceImplTest {
         `when`(raceResultRepo.save(anyValue<RaceResult>())).then(returnsFirstArg<RaceResult>())
     }
 
-    private fun item(
-        id: String? = null,
-        moduleId: String = "mod_a",
-        options: List<String> = listOf("Paris", "Rome"),
-        correctIndex: Int = 0
-    ) = RaceQuestionItem(id = id, moduleId = moduleId, content = "Capital of France?", options = options, correctIndex = correctIndex)
-
-    private fun replace(vararg items: RaceQuestionItem, userId: String = "usr_teacher") =
-        service.replaceQuestions("crs_1", userId, ReplaceRaceQuestionsRequest(items.toList())).collectList().block()!!
-
-    @Test
-    fun `a student cannot replace the bank`() {
-        assertThrows(UnauthorizedException::class.java) { replace(item(), userId = "usr_student") }
-        verify(raceQuestionRepo, never()).saveAll(anyValue<List<RaceQuestion>>())
-    }
-
-    @Test
-    fun `one option is refused`() {
-        val ex = assertThrows(BadRequestException::class.java) { replace(item(options = listOf("Paris"))) }
-        assertEquals("Question 1 needs between 2 and 6 options; it has 1.", ex.message)
-    }
-
-    @Test
-    fun `seven options are refused`() {
-        val seven = listOf("a", "b", "c", "d", "e", "f", "g")
-        val ex = assertThrows(BadRequestException::class.java) { replace(item(), item(options = seven)) }
-        assertEquals("Question 2 needs between 2 and 6 options; it has 7.", ex.message)
-    }
-
-    @Test
-    fun `a correct index outside the options is refused`() {
-        assertThrows(BadRequestException::class.java) { replace(item(correctIndex = 2)) }
-        assertThrows(BadRequestException::class.java) { replace(item(correctIndex = -1)) }
-    }
-
-    @Test
-    fun `a module of another course is refused`() {
-        val ex = assertThrows(BadRequestException::class.java) { replace(item(moduleId = "mod_other")) }
-        assertEquals("Question 1 is assigned to a module that is not in this course.", ex.message)
-    }
-
-    @Test
-    fun `replace hides a question whose id is absent and keeps one whose id is present`() {
-        val kept = RaceQuestion(
-            id = "rqn_kept", courseId = "crs_1", moduleId = "mod_a", content = "old",
-            options = listOf(mapOf("text" to "x"), mapOf("text" to "y")), correctIndex = 1, orderIndex = 0
-        )
-        val dropped = kept.copy(id = "rqn_dropped", orderIndex = 1)
-        `when`(raceQuestionRepo.findByCourseId("crs_1")).thenReturn(listOf(kept, dropped))
-
-        val saved = replace(item(), item(id = "rqn_kept", options = listOf("x", "y", "z"), correctIndex = 2))
-
-        verify(raceQuestionRepo).delete(dropped)
-        verify(raceQuestionRepo, never()).delete(kept)
-
-        @Suppress("UNCHECKED_CAST")
-        val captor = ArgumentCaptor.forClass(List::class.java) as ArgumentCaptor<List<RaceQuestion>>
-        verify(raceQuestionRepo).saveAll(captor.capture())
-        val written = captor.value
-        assertEquals(2, written.size)
-        assertTrue(written[0].id.startsWith("rqn_"))
-        assertEquals(0, written[0].orderIndex)
-        assertEquals("rqn_kept", written[1].id)
-        assertEquals(1, written[1].orderIndex)
-        assertEquals("Capital of France?", written[1].content)
-        assertEquals(2, written[1].correctIndex)
-
-        assertEquals(listOf("x", "y", "z"), saved[1].options)
-        assertEquals(listOf(0, 1), saved.map { it.orderIndex })
-    }
-
-    @Test
-    fun `an id the course no longer holds is refused`() {
-        `when`(raceQuestionRepo.findByCourseId("crs_1")).thenReturn(emptyList())
-
-        val ex = assertThrows(BadRequestException::class.java) { replace(item(id = "rqn_stale")) }
-
-        assertEquals("Question 1 is no longer in this course's bank. Reload the page and save again.", ex.message)
-        verify(raceQuestionRepo, never()).saveAll(anyValue<List<RaceQuestion>>())
-    }
-
-    @Test
-    fun `an id listed twice is refused`() {
-        val ex = assertThrows(BadRequestException::class.java) { replace(item(id = "rqn_1"), item(id = "rqn_1")) }
-
-        assertEquals("Question 2 is listed twice.", ex.message)
-        verify(raceQuestionRepo, never()).findByCourseId("crs_1")
-    }
-
     @Test
     fun `leaderboard returns the caller's best as mine`() {
         val teacherBest = RaceResult(userId = "usr_teacher", courseId = "crs_1", finishMs = 80_000, correctCount = 6, wrongCount = 0, seed = 1)
@@ -214,8 +123,6 @@ class RaceServiceImplTest {
         `when`(raceResultRepo.findBestPerUserInCourse("crs_1")).thenReturn(listOf(teacherBest, studentBest))
         `when`(raceResultRepo.findTopByUserIdAndCourseIdAndModuleIdIsNullOrderByFinishMsAscCreatedAtAsc("usr_student", "crs_1"))
             .thenReturn(studentBest)
-        // The account's look is not read: the look comes from this course's garage row.
-        student.raceAppearance = mapOf("characterId" to "chr_rex", "kartId" to "krt_tank")
         `when`(userRepo.findAllById(anyValue<Iterable<String>>())).thenReturn(listOf(teacher, student))
         `when`(raceGarageRepo.looks("crs_1", setOf("usr_teacher", "usr_student")))
             .thenReturn(mapOf("usr_student" to RaceLook("chr_bolt", "krt_classic")))
@@ -324,12 +231,6 @@ class RaceServiceImplTest {
     }
 
     @Test
-    fun `the old whole-bank save says game questions when it refuses a student`() {
-        val ex = assertThrows(UnauthorizedException::class.java) { replace(item(), userId = "usr_stranger") }
-        assertEquals("Only a teacher of this course can edit its game questions", ex.message)
-    }
-
-    @Test
     fun `an Add of no questions or of 101 adds nothing`() {
         val none = assertThrows(BadRequestException::class.java) { add() }
         val tooMany = assertThrows(BadRequestException::class.java) { add(*Array(101) { draft() }) }
@@ -382,7 +283,7 @@ class RaceServiceImplTest {
     }
 
     @Test
-    fun `five options are refused by an Add and by a change and still taken by the old whole-bank save`() {
+    fun `five options are refused by an Add and by a change`() {
         val five = listOf("a", "b", "c", "d", "e")
         val question = stored("rqn_1")
 
@@ -392,10 +293,6 @@ class RaceServiceImplTest {
         assertEquals("This question needs between 2 and 4 options; it has 5.", onChange.message)
         assertNothingWritten()
         assertEquals("Q rqn_1", question.content)
-
-        `when`(raceQuestionRepo.findByCourseId("crs_1")).thenReturn(emptyList())
-        val saved = replace(item(options = five, correctIndex = 4), item(options = five + "f"))
-        assertEquals(listOf(five, five + "f"), saved.map { it.options })
     }
 
     @Test
@@ -573,29 +470,6 @@ class RaceServiceImplTest {
         assertEquals(listOf("x", "y"), question.optionTexts())
         assertEquals("New?", changed.content)
         assertEquals(listOf("x", "y"), changed.options)
-    }
-
-    @Test
-    fun `the old whole-bank save stores the text and options as sent`() {
-        `when`(raceQuestionRepo.findByCourseId("crs_1")).thenReturn(emptyList())
-        val padded = RaceQuestionItem(moduleId = "mod_a", content = "  Q?  ", options = listOf(" a ", "b "), correctIndex = 0)
-
-        val saved = replace(padded).single()
-
-        assertEquals("  Q?  ", saved.content)
-        assertEquals(listOf(" a ", "b "), saved.options)
-    }
-
-    @Test
-    fun `the old whole-bank save still takes a long text, a long option and the same option twice`() {
-        `when`(raceQuestionRepo.findByCourseId("crs_1")).thenReturn(emptyList())
-        val long = RaceQuestionItem(moduleId = "mod_a", content = "t".repeat(1001), options = listOf("o".repeat(201), "b"), correctIndex = 0)
-
-        val saved = replace(long, item(options = listOf("Paris", "Paris")))
-
-        assertEquals(1001, saved[0].content.length)
-        assertEquals(201, saved[0].options[0].length)
-        assertEquals(listOf("Paris", "Paris"), saved[1].options)
     }
 
     @Test

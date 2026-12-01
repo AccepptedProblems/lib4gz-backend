@@ -53,7 +53,7 @@ class AuthPublicRoutesTest {
 
     @Test
     fun `refresh answers 200 without an access token`() {
-        val user = UserResponse("usr_a", "alice", "a@x.com", "Alice", null, UserRole.USER, true, false, null)
+        val user = UserResponse("usr_a", "alice", "a@x.com", "Alice", null, UserRole.USER, true, false)
         `when`(refreshTokenService.refresh("raw")).thenReturn(
             Mono.just(LoginResponse(user, Token("access", 1), Token("next", 2)))
         )

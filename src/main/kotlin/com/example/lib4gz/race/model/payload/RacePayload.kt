@@ -2,20 +2,6 @@ package com.example.lib4gz.race.model.payload
 
 import com.fasterxml.jackson.annotation.JsonProperty
 
-// PUT /courses/{courseId}/race-questions: the whole bank. An item with an id updates that
-// question; without one it is created; a question whose id is absent is hidden.
-data class RaceQuestionItem(
-    val id: String? = null,
-    val moduleId: String,
-    val content: String,
-    val options: List<String>,
-    val correctIndex: Int
-)
-
-data class ReplaceRaceQuestionsRequest(
-    val questions: List<RaceQuestionItem>
-)
-
 // POST /courses/{courseId}/game-questions: 1 to 100 new questions, all in one module. A null item
 // is let through to the service, which refuses it with its number.
 data class AddGameQuestionsRequest(
@@ -53,7 +39,7 @@ data class RaceQuestionResponse(
     val updatedAt: Long
 )
 
-// POST /courses/{courseId}/games/lightning-kart/races (and, until release 2, /courses/{courseId}/races)
+// POST /courses/{courseId}/games/lightning-kart/races
 data class StartRaceRequest(
     /** Null for a race over the whole course. */
     val moduleId: String? = null,
@@ -77,7 +63,7 @@ data class StartRaceResponse(
     val questions: List<DealtQuestion>
 )
 
-// POST /courses/{courseId}/games/lightning-kart/races/{raceId}/answers (and the old address)
+// POST /courses/{courseId}/games/lightning-kart/races/{raceId}/answers
 data class AnswerRequest(
     @param:JsonProperty(required = true)
     val seq: Int,
@@ -97,7 +83,7 @@ data class AnswerResponse(
     val wrongCount: Int
 )
 
-// POST /courses/{courseId}/games/lightning-kart/races/{raceId}/finish (and the old address)
+// POST /courses/{courseId}/games/lightning-kart/races/{raceId}/finish
 data class FinishRaceRequest(
     val finishMs: Int
 )

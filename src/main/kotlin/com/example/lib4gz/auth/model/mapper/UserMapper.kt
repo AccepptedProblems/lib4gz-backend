@@ -12,8 +12,7 @@ fun User.toResponse() = UserResponse(
     avatarUrl = avatarUrl,
     role = primaryRole(),
     emailVerified = emailVerified,
-    googleConnected = googleId != null,
-    raceAppearance = raceAppearance
+    googleConnected = googleId != null
 )
 
 /** The single role the frontend shows: ADMIN > TEACHER > USER. */

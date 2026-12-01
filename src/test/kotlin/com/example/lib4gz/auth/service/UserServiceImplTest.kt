@@ -10,13 +10,12 @@ import com.example.lib4gz.courses.model.entity.Visibility
 import com.example.lib4gz.courses.model.payload.CourseResponse
 import com.example.lib4gz.courses.model.payload.UserSummary
 import com.example.lib4gz.courses.service.CourseService
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.mockito.AdditionalAnswers.returnsFirstArg
 import org.mockito.Mockito.mock
-import org.mockito.Mockito.never
-import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import reactor.core.publisher.Flux
 import java.util.Optional
@@ -72,34 +71,13 @@ class UserServiceImplTest {
     }
 
     @Test
-    fun `updateMe saves a character and a kart`() {
+    fun `a profile reply carries no race look`() {
         `when`(userRepo.findById("usr_alice")).thenReturn(Optional.of(alice))
-        `when`(userRepo.save(anyValue<User>())).then(returnsFirstArg<User>())
-        val look = mapOf("characterId" to "chr_bolt", "kartId" to "krt_classic")
 
-        val me = service.updateMe("usr_alice", UpdateMeRequest(raceAppearance = look)).block()!!
+        val json = jacksonObjectMapper().readTree(jacksonObjectMapper().writeValueAsString(service.getMe("usr_alice").block()!!))
 
-        assertEquals(look, me.raceAppearance)
-        assertEquals(look, alice.raceAppearance)
-    }
-
-    @Test
-    fun `updateMe refuses a look that is not a character and a kart`() {
-        `when`(userRepo.findById("usr_alice")).thenReturn(Optional.of(alice))
-        val bad = listOf(
-            mapOf("characterId" to "chr_bolt"),
-            mapOf("characterId" to "chr_bolt", "kartId" to " "),
-            mapOf("characterId" to "chr_bolt", "kartId" to 3),
-            mapOf("characterId" to "chr_bolt", "kartId" to "krt_classic", "gold" to 999)
-        )
-
-        for (look in bad) {
-            val ex = assertThrows(ValidationException::class.java) {
-                service.updateMe("usr_alice", UpdateMeRequest(raceAppearance = look)).block()
-            }
-            assertEquals("Choose a character and a kart.", ex.message)
-        }
-        verify(userRepo, never()).save(anyValue<User>())
+        assertEquals(false, json.has("raceAppearance"))
+        assertEquals("alice", json["name"].asText())
     }
 
     @Test
