@@ -7,3 +7,4 @@ deploy
 .env
 .env.*
 !.env.example
+scripts/fisher/node_modules

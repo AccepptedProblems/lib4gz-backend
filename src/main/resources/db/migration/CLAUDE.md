@@ -41,11 +41,17 @@ entity and its table differ.
   folder under `plans` until the release. `V13__race_gold_catch_up.sql` and
   `V14__race_looks_copy.sql` came from there with the release of Lightning Kart's gold, Garage
   and Lucky Draw: each ran once, and neither is ever edited or run by hand.
+- `V15__fisher.sql` creates four empty tables that the deployed server does not use. It
+  reaches the real database only with the push that releases Tangerine Fisher; until then
+  it may still change. Once any run has applied it there, it is frozen like every deployed
+  migration, and a later schema change is V16.
 - A migration that a local `bootRun` has applied to the real database counts as deployed:
   never edit it afterwards.
 - The check below refuses to migrate unless the datasource Spring resolved is on localhost or
-  127.0.0.1 (`MigrationCheckGuard.kt`). It also runs `race/service/RaceDatabaseTest.kt` and
-  `auth/service/RefreshTokenDatabaseTest.kt`, which write rows, and
+  127.0.0.1 (`MigrationCheckGuard.kt`). It also runs `race/service/RaceDatabaseTest.kt`,
+  `fisher/service/FisherDatabaseTest.kt`, `fisher/live/FisherLiveDatabaseTest.kt` and
+  `auth/service/RefreshTokenDatabaseTest.kt`,
+  which write rows, and
   `RowLevelSecurityDatabaseTest.kt`, which reads the catalog.
 - The check below proves the entities match the tables. It does not prove a changed check
   constraint: read that one by eye.

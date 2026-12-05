@@ -1,0 +1,124 @@
+# fisher/engine
+
+Owns: the rules of a Tangerine Fisher room as pure functions: the swim arithmetic, the hook
+round and the net round (`Room`, `Round`), and the whole game around them (`Game`): lobby,
+Start, the run of questions, waits, endings, saves to ask for, the snapshot, a rebuild from
+saved rows and expiry.
+
+## Rules
+
+- No Spring, no JPA, no thread, no timer, no system clock, no global random. Every time is a
+  server millisecond passed in with the event; the random source is a parameter.
+- The engine holds none of the plan's Fixed numbers. `Rules` carries them, filled by the
+  caller from `application.fisher`; tests build it with the table's values.
+- Event times must not go backwards: the caller stamps each event in the order it hands
+  them over. An earlier time is read as the latest one seen (`Room.lastAt`), which every
+  round and game event, a wake included, moves to its own time.
+- After every event the caller wakes the engine at `Step.wakeAt` or later, with the time it
+  really is. A bite happens at its arrival and a clock ends at its deadline, whatever the
+  wake's time, so a late wake changes no result and an early one does nothing. Every event
+  first settles what fell due before its own time.
+- The swim formulas are shared with the browser and must stay identical there: duration
+  `sqrt(dx * dx + dy * dy) * 1000 / speed` in IEEE doubles in that order (not `hypot`),
+  arrival `at + ceil(duration)`, position by the fraction `(t - at) / duration`.
+- Points are worked out in whole numbers, half up. A floating point `round(500 * (1 - e / c))`
+  gives one point less at many halves; the shared file pins such cases.
+- `src/test/resources/fisher/cases.json` is kept twice, the other copy in the web app at
+  lib4gz-fe/src/app/games/tangerine-fisher/engine/cases.json. Change both in one task; the
+  two must be byte-equal. Positions are compared within 1e-6 sea units, `arrivesMs` and
+  points exactly.
+- `hookOrder` reads the random source exactly `size - 1` times, from `nextInt(size)` down to
+  `nextInt(2)`. Tests feed it fixed rolls.
+- The fastest right answer is the lowest `elapsedMs`, then the order the answers were taken
+  in: `Swim.seq` in a hook round, `NetAnswer.seq` in a net round. It is the rainbow in both
+  kinds, or nobody when no answer was right.
+- The hook round's `tap` drops, with no output, a tap that comes in the lead-in, at or after
+  the deadline, from a player who is not a member or not connected, or after the player's
+  answer. Any tap is dropped when broken (a non-finite spot, a hook index out of range) or over
+  the limit: a tap at `t` is over it when `tapsPerSecond` taps were already taken in
+  `(t - 1000, t]`. Dropped taps do not count.
+- A swim case of the shared file starts at 0: `atMs` is the time asked about, `arrivesMs`
+  the arrival, both counted from the tap.
+- When a question ends, by the clock or because every connected member has answered, a
+  member's fish still swimming to a hook bites it, connected or not.
+- Every player of the room gets a reveal line; a non-member counts as no answer. A hook
+  reveal slimes every player with no answer and unslimes the rest; a net reveal unslimes
+  everyone. Places follow points, then `Player.rightMs`, then slot.
+- `NetRound.deadline` is worked out from the counts of answers every time it is read, never
+  stored, and only then held to `clockStart + 2 * clockMs`. Right answers past the cap stay
+  counted, so a repeated wrong answer then may leave the deadline at the cap.
+- A net answer that brings the deadline to or before its own time ends the question at that
+  time. An answer at or after the deadline is refused: the question has ended.
+- A net answer is refused, in this order, when no net question is open, in the lead-in, from a
+  player who is not a connected member, after that player's answer, blank after Matching, or
+  longer than `Rules.maxAnswerLength` after Matching. A refused answer does not use up the
+  player's answer. The reasons, worded for people, are constants in `NetRound.kt`.
+- Matching's whitespace is Kotlin's `Char.isWhitespace`, which includes the no-break space;
+  lower case is `Locale.ROOT`'s. Accepted answers are matched once, at `openNet`, into
+  `NetRound.keys`. The blank check (`isBlankAnswer`) also ignores Unicode format characters
+  (category Cf); Matching keeps them.
+- In a net round `Out.Clock` goes out only when the deadline or `safe` changed, and
+  `Out.Locked` carries no hook. No output carries an answer's text or says it was right; a
+  clock change follows from it by the Net deadline row.
+- `Out.Swam`, `Out.Locked` and `Out.Refused` name their player; `Opened`, `Count`, `Clock`
+  and `Revealed` are for everyone. Who may receive a swim (the Hidden phase row) is the
+  caller's filter.
+- `openHook` and `openNet` first settle what fell due, then throw while a question is still
+  open or no player is connected. A `Game` waits before the lead-in instead.
+
+## The whole game
+
+- `Room.players` holds only the players who count. A host who watches keeps their row in
+  `Game.benched`, out of the roster, the counts and the ranking. That row keeps its slot: the
+  next slot is the number of rows held, benched included, and a join is turned away once the
+  rows reach `maxPlayers`.
+- The engine never saves. `Out.Save` carries the whole game row and every counting player
+  row; the caller answers each with `saveDone`, in the order asked. A REFUSED answer to any
+  save stops the game (`Out.Stop`), and every later event is ignored. FAILED matters only for
+  the Start save; other saves are not retried by the engine.
+- Start is two halves: `askStart` asks for the Start save, and the game starts at that
+  save's OK, its first lead-in at the OK's time. Until the answer the lobby takes no new
+  person, no look, no mode and no second Start. FAILED gives the lobby back and tells the
+  host.
+- `lastActivity` moves at Start (the ask's time), at each question's end, when a pause takes
+  effect, when a pause or the restart wait lifts (by itself or at Resume), and at the end.
+  Join, look and mode saves keep it, and so does a return that ends the wait for a player.
+- After every reveal but the last a break of `breakMs` runs (`Game.rest`, sent as
+  `Out.Break`), then a Pause held takes effect, or the next question opens, or the game waits
+  for a player. Its start puts every fish on its slot with no `Out.Swam`: the `Out.Break` says
+  so. Its rainbow and slime are the next question's. `reveal.nextAt` is still the reveal's
+  end, the break's start. A break is never saved. End and the empty end end the game in one.
+- `gameTap` holds the Taps taken row: a spot from a connected player in the lobby, a break, a
+  lead-in of either kind or an open net question goes through `takeTap` alone (the clamp and
+  the limit, no member or answer check); in an open hook question's clock, the round's `tap`,
+  which alone takes a hook. Nothing in a reveal, a pause or a wait. The limit's second runs on
+  across phases.
+- A Pause during a question, a reveal or a break takes effect when the break ends. A reveal sent
+  while a Pause is held has `nextAt` null, as has the last question's; one sent before keeps
+  it, but the snapshot's reveal drops it while a Pause is held. During the wait for a player it takes
+  effect at once. Resume takes back a Pause not yet in effect.
+- `Wait.until` is null while no time is known: the wait for a player, and the wait after a
+  restart before the first player's return. A wait that lifts with no player connected
+  becomes the wait for a player, with no `Resumed`.
+- The asker of a hook question is the number of hook questions before it, mod 4; a net
+  question's is 3.
+- `emptySince` is set when the last player leaves a running game, at a rebuild, and at
+  Start with nobody connected. `emptyEndMs` after it the game ends early whatever its phase.
+  An End or an empty end leaves the open question unscored.
+- The hook orders are drawn at `askStart` and again at `rebuild`, never saved.
+- A taken-over connection is a `join` of a person already connected, which changes nothing:
+  the caller calls `leave` only for a person's current connection.
+- A live lobby closes itself at `openedAt + lobbyExpiryMs`. A started game's expiry is
+  decided only by `expiry`, from stored times, for the REST side.
+- `snapshot` does not move time: call `wakeGame` first. It is unfiltered.
+- `rebuild` takes `Saved.done` as the next question's index and every player disconnected.
+  Only `LOBBY` and `RUNNING` games are rebuilt. One with no question left gets a restart wait
+  that lifts at the first wake and ends the game. A game with no question left always ends
+  as the questions ran out, never early, whatever ends it.
+- Start is refused unless a counting player is connected, and for an empty question list.
+  A `join` into a game that is over gets `Out.Turned`.
+
+## Verify
+
+`./gradlew test --tests "com.example.lib4gz.fisher.engine.*"`. `FisherHookRoundTest` also runs
+every case of the shared file.

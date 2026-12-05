@@ -1,0 +1,9 @@
+{
+  "name": "fisher-load",
+  "private": true,
+  "description": "Tangerine Fisher's local load test: seed.mjs and play.mjs, run through ../fisher-local.sh",
+  "type": "module",
+  "dependencies": {
+    "pg": "8.16.3"
+  }
+}

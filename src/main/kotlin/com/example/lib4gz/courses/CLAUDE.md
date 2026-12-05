@@ -36,7 +36,9 @@ Entry points: `service/EnrollmentService.kt` (who may do what), `service/Syllabu
 - A delete hides its whole subtree in the service, in one `transactionTemplate` block: the
   `hide*` bulk updates of every level below run before the parent's own delete, down to
   questions and the game questions of `race/`, whether the delete starts at a course, a
-  module or a lesson. A new child table needs the `deleted_at` column, the `@Where` filter
+  module or a lesson. A course delete also hides the quizzes of `fisher/`, ends the course's
+  unfinished Tangerine Fisher game (`FisherGameEnding.endCourse`), then hides the quizzes'
+  questions, before the game questions: the lock order `fisher/` keeps. A new child table needs the `deleted_at` column, the `@Where` filter
   and a `hide*` line in each ancestor's delete.
 - No uniqueness rule on `order_index`. Lists order by position, then `createdAt`. A reorder
   takes every visible id of the parent, rejects any other list with a 400, and rewrites the

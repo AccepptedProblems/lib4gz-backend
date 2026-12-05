@@ -24,6 +24,8 @@ dependencies {
 	implementation("org.springframework.boot:spring-boot-starter-web")
 	implementation("org.springframework.boot:spring-boot-starter-webflux")
 	implementation("org.springframework.boot:spring-boot-starter-security")
+	// Tangerine Fisher's live connection (fisher/live/), registered on the live-only server alone
+	implementation("org.springframework.boot:spring-boot-starter-websocket")
 	// NimbusJwtDecoder, used to verify Google ID tokens
 	implementation("org.springframework.security:spring-security-oauth2-jose")
 

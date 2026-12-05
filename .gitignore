@@ -46,3 +46,6 @@ out/
 .env
 .env.*
 !.env.example
+
+### Tangerine Fisher load test: npm install in scripts/fisher ###
+scripts/fisher/node_modules/

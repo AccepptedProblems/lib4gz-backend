@@ -1,0 +1,7 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Lib4gz main + live" type="CompoundRunConfigurationType">
+    <toRun name="Lib4gz live" type="GradleRunConfiguration" />
+    <toRun name="Lib4gz main" type="GradleRunConfiguration" />
+    <method v="2" />
+  </configuration>
+</component>

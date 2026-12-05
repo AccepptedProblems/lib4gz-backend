@@ -21,11 +21,17 @@ Owns: who may reach an endpoint, and how the caller's identity gets to a control
   and Spring Security answers 401 unless the path is permitted.
 - `common/config/common/OpenApiConfig.kt` hides `X-User-Id` from the generated API document
   and shows `access_token` instead.
+- The live endpoint of Tangerine Fisher, `/v1/courses/*/games/tangerine-fisher/live`, is
+  permitted: a browser cannot set a header on a WebSocket handshake, so the token arrives in
+  the connection's first message (`fisher/CLAUDE.md`, Live).
+- The live handshake allows exactly the origins of the cors list, read through
+  `AppSecurityConfigLoader`. Allowing every origin there is safe only while no credential
+  travels in a cookie: put a sign-in cookie in place and the cors list must be narrowed first.
 
 ## True today (2026-10-01)
 
 - `authorizedEndpoints` is empty: every role check is in service code.
-- CORS allows every origin.
+- CORS allows every origin, and so does the live handshake.
 - An access token lasts one hour. The refresh token is opaque, not a JWT, and owned by
   `auth/`; `JwtProvider` only makes access tokens.
 - With `GOOGLE_CLIENT_ID` unset, every Google token is rejected with 401.

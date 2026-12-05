@@ -5,6 +5,7 @@
     "/v1/auth/google:sign-in",
     "/v1/auth/refresh-token",
     "/v1/auth/logout",
+    "/v1/courses/*/games/tangerine-fisher/live",
     "/v2/api-docs",
     "/v3/api-docs",
     "/v3/api-docs/**",

@@ -14,6 +14,13 @@ What the product does: `../docs/README.md`. Contract with the frontend: `../CLAU
 - The servlet context-path is `/api`, so endpoints are `http://localhost:8080/api/v1/...`.
 - With `MAIL_PROVIDER` unset, one-time codes are printed to the console, not emailed.
 - `bootRun` connects to the real Supabase database and applies pending migrations to it.
+- Tangerine Fisher's rooms need two processes, as in production: the main one on `:8080` with
+  `FISHER_LIVE_URL=ws://localhost:8081`, and a second `bootRun` on `:8081` with
+  `FISHER_LIVE_ENABLED=true` and `SERVER_PORT=8081`, both on the same `.env`. Without the first
+  variable Open room answers 503. The IntelliJ configurations in `.run/` start them: "Lib4gz main",
+  "Lib4gz live" and "Lib4gz main + live" for both. They hold no secret; `.env` gives both the
+  database and the token key. On the real database a room is real: students of that course can
+  join it.
 
 ## API reference
 
@@ -28,9 +35,13 @@ Generated from the controllers; there is no hand-written API document. With
   from `.env` or the shell (`./deploy/run-local.sh test` supplies them).
 - `./gradlew test --tests "com.example.lib4gz.auth.service.AuthServiceImplTest"` runs one class.
 - A new migration needs the check in `src/main/resources/db/migration/CLAUDE.md`.
+- `scripts/fisher-local.sh` starts the built jar as the main and the live server on the local
+  throwaway Postgres only, for Tangerine Fisher's load test (`scripts/fisher/`); how to run it is
+  in `fisher/CLAUDE.md`. It is the one way to start the application in local work without the real
+  database.
 - `scripts/check-docs.sh` fails when a `CLAUDE.md` names a file that no longer exists, and
   lists folders whose code changed without their doc.
-- Tests cover `auth`, `common`, `race` and freshness. `courses` and `exercise` have almost
+- Tests cover `auth`, `common`, `race`, `fisher` and freshness. `courses` and `exercise` have almost
   none, so a change there is not verified by `./gradlew test`; say so instead of reporting it
   checked.
 
@@ -46,6 +57,7 @@ own `CLAUDE.md`, which loads when you open a file there. Read it before changing
 | `courses/` | Courses, enrollment, modules, lessons, summaries, syllabus, progress |
 | `exercise/` | Exercises, questions, submissions, teacher review read |
 | `race/` | Lightning Kart and the course's game questions: the bank every game draws from, dealt and checked races, results, leaderboard, gold, the racer's look per course, Lucky Draw and the items a person owns |
+| `fisher/` | Tangerine Fisher, the live quiz game: a course's quizzes and their questions over REST; rooms opened, closed and read over REST, the saved rankings, and the saves a live server makes; the live server's connections and rooms (`fisher/live/`) |
 | `common/` | Ids, expand tokens, exceptions and the error body |
 | `common/notification/` | Telling people things; mail providers |
 | `common/freshness/` | Cache tokens bumped from entity writes |
@@ -74,6 +86,10 @@ is deleted when its work is done and its lasting rules have moved to a module `C
 - To make a route public or role-restricted, edit `src/main/resources/security.json`.
 - Optional data on a read goes behind an `?expand=` token, not a new endpoint.
 - Never bump a freshness token by hand.
+- One build runs as two servers. With `FISHER_LIVE_ENABLED=true` the process serves
+  Tangerine Fisher's live endpoint and nothing else: every other address answers 404 and no
+  `@Scheduled` method runs (`SchedulingConfig` in `Lib4gzApplication.kt`). A new job runs on
+  the main server only unless that is changed on purpose.
 
 ## Before you finish
 

@@ -15,6 +15,8 @@ SERVICE_NAME="libforgzbe"
 REGION="asia-southeast1"
 REPO="lib4gz"
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/lib4gz"
+# Tangerine Fisher's live service (deploy-live.sh), as the browser reaches it.
+FISHER_LIVE_URL="wss://libforgzbe-live-7006272624.asia-southeast1.run.app"
 # --------------------------
 
 echo "==> Ensuring Artifact Registry repo exists..."
@@ -34,8 +36,9 @@ gcloud run deploy "$SERVICE_NAME" \
   --port 8080 \
   --allow-unauthenticated \
   --set-secrets "SUPABASE_PROJECT_REF=SUPABASE_PROJECT_REF:latest,SUPABASE_DB_PASSWORD=SUPABASE_DB_PASSWORD:latest,JWT_SECRET_KEY=JWT_SECRET_KEY:latest,BREVO_API_KEY=BREVO_API_KEY:latest,GOOGLE_CLIENT_ID=GOOGLE_CLIENT_ID:latest" \
-  --set-env-vars "MAIL_PROVIDER=${MAIL_PROVIDER:-brevo},MAIL_FROM_NAME=${MAIL_FROM_NAME:-Lib4GZ},MAIL_FROM_ADDRESS=${MAIL_FROM_ADDRESS:-no-reply@library4gz.com}" \
+  --set-env-vars "MAIL_PROVIDER=${MAIL_PROVIDER:-brevo},MAIL_FROM_NAME=${MAIL_FROM_NAME:-Lib4GZ},MAIL_FROM_ADDRESS=${MAIL_FROM_ADDRESS:-no-reply@library4gz.com},FISHER_LIVE_URL=${FISHER_LIVE_URL}" \
   --memory 512Mi \
+  --scaling=auto \
   --min-instances 0 \
   --max-instances 3 \
   --project="$PROJECT_ID"

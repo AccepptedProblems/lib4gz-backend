@@ -22,6 +22,9 @@ import com.example.lib4gz.courses.repo.LessonRepo
 import com.example.lib4gz.courses.repo.ModuleRepo
 import com.example.lib4gz.exercise.repo.ExerciseRepo
 import com.example.lib4gz.exercise.repo.QuestionRepo
+import com.example.lib4gz.fisher.repo.FisherQuestionRepo
+import com.example.lib4gz.fisher.repo.FisherQuizRepo
+import com.example.lib4gz.fisher.service.FisherGameEnding
 import com.example.lib4gz.race.repo.RaceQuestionRepo
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -61,6 +64,9 @@ class CourseServiceImpl(
     private val exerciseRepo: ExerciseRepo,
     private val questionRepo: QuestionRepo,
     private val raceQuestionRepo: RaceQuestionRepo,
+    private val fisherQuizRepo: FisherQuizRepo,
+    private val fisherQuestionRepo: FisherQuestionRepo,
+    private val fisherGameEnding: FisherGameEnding,
     private val enrollmentMapper: EnrollmentMapper,
     private val progressService: ProgressService,
     private val transactionTemplate: TransactionTemplate
@@ -167,7 +173,13 @@ class CourseServiceImpl(
 
                 // The whole content tree is hidden with the course. Modules go before the course's
                 // own @SQLDelete, so its JPA cascade finds none left to remove one by one; the
-                // cascade still hard-deletes the enrollments.
+                // cascade still hard-deletes the enrollments. Tangerine Fisher's quizzes go first,
+                // then their questions, then the bank: the order every quiz write locks them in.
+                fisherQuizRepo.hideByCourseId(courseId)
+                // After the quizzes, the order a room's open locks them in: an open that held a quiz
+                // has committed its room by now, and this ends it as its host's close would.
+                fisherGameEnding.endCourse(courseId, Instant.now().toEpochMilli())
+                fisherQuestionRepo.hideByCourseId(courseId)
                 raceQuestionRepo.hideByCourseId(courseId)
                 questionRepo.hideByCourseId(courseId)
                 exerciseRepo.hideByCourseId(courseId)

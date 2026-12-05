@@ -144,3 +144,35 @@ application:
       refund-common: 10         # gold for a draw of an item already owned
       refund-rare: 50
       refund-legendary: 150
+  # Tangerine Fisher, the live quiz game (fisher/). FisherProperties binds this block and turns it
+  # into the engine's rules. The sea, the swim speed and the hooks are the plan's Fixed numbers.
+  fisher:
+    live:
+      enabled: ${FISHER_LIVE_ENABLED:false}   # true only on the live copy of the server
+      url: ${FISHER_LIVE_URL:}                # the live copy's address; blank refuses every room with 503
+    max-rooms: 30                 # unfinished games over all courses
+    max-players: 30               # player rows a room holds, a playing host included
+    lead-in-ms: 5000              # a question shows this long before its clock starts
+    reveal-ms: 5000
+    break-ms: 5000                # open sea after every reveal but the last
+    pause-max-ms: 300000          # a pause lifts by itself after this
+    empty-end-ms: 300000          # a started game with no player connected this long ends early
+    restart-wait-ms: 20000        # after a restart, from the first player's return
+    lobby-expiry-ms: 1800000      # a lobby this long after it opened is closed
+    game-expiry-ms: 900000        # a started game this long after its last activity is finished early
+    sea:
+      width: 1600
+      height: 900
+    swim-speed: 600               # sea units a second
+    hooks:                        # index 0 to 3
+      - { x: 260, y: 330 }
+      - { x: 620, y: 330 }
+      - { x: 980, y: 330 }
+      - { x: 1340, y: 330 }
+    taps-per-second: 4
+    sign-in-ms: 5000
+    max-unsigned: 50              # live connections not yet signed in
+    silent-ms: 15000
+    max-message-bytes: 4096
+    # The fish ids, never renamed: player rows store them. The first is a new player's.
+    looks: [tangerine, clown, puffer, angel, tang, betta, koi, guppy]
