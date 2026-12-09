@@ -14,7 +14,8 @@ class CourseMapper {
             moduleCount: Int? = null,
             enrollmentCount: Int? = null,
             myEnrollment: EnrollmentSummary? = null,
-            progress: CourseProgress? = null
+            progress: CourseProgress? = null,
+            pendingEnrollmentCount: Long? = null
         ): CourseResponse {
             return CourseResponse(
                 id = course.id,
@@ -29,7 +30,8 @@ class CourseMapper {
                 moduleCount = moduleCount,
                 enrollmentCount = enrollmentCount,
                 myEnrollment = myEnrollment,
-                progress = progress
+                progress = progress,
+                pendingEnrollmentCount = pendingEnrollmentCount
             )
         }
 

@@ -7,7 +7,7 @@ import org.springframework.data.jpa.repository.Query
 import org.springframework.stereotype.Repository
 
 @Repository
-interface EnrollmentRepo : JpaRepository<Enrollment, String> {
+interface EnrollmentRepo : JpaRepository<Enrollment, String>, EnrollmentPageRepo {
 
     fun findByCourse_Id(courseId: String): List<Enrollment>
 

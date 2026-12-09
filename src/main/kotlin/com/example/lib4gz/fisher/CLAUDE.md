@@ -96,6 +96,17 @@ included.
 - The services' and the store's `Clock` is a constructor parameter whose default is the
   system clock, as in `race/`: a `Clock` bean added anywhere would be injected silently.
 
+## Paged lists
+
+- `rooms/finished` and `quizzes` each have two handlers on one path, split by `limit`: a request
+  that names `limit` (even empty or not a number) gets a `CursorPage`, any other the bare array
+  as before. The pair stays until the last release of the cursor-pagination plan.
+- Finished games sort `(finished_at DESC, id DESC)` over state `FINISHED` only, the predicate of
+  `fisher_games_course_id_finished_at_idx`. The page leaves out a finished game with no
+  `finished_at`; the bare array does not. Quizzes sort `(updated_at DESC, id DESC)`. Each
+  cursor holds that pair of the last row of the page.
+- A page's counts (ranked players, questions) are read for that page's rows only.
+
 ## Live
 
 `live/` is the live connection, up to a signed-in, enrolled, alive person, and the rooms behind

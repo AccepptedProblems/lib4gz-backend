@@ -3,6 +3,10 @@ package com.example.lib4gz.fisher.service
 import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
+import com.example.lib4gz.common.paging.Cursor
+import com.example.lib4gz.common.paging.CursorPage
+import com.example.lib4gz.common.paging.PageLimit
+import com.example.lib4gz.common.paging.cursorPageOf
 import com.example.lib4gz.courses.repo.CourseRepo
 import com.example.lib4gz.courses.service.EnrollmentService
 import com.example.lib4gz.fisher.model.entity.FisherQuestion
@@ -17,6 +21,7 @@ import com.example.lib4gz.fisher.model.payload.FisherQuizResponse
 import com.example.lib4gz.fisher.model.payload.FisherQuizSummary
 import com.example.lib4gz.fisher.model.payload.FisherQuizTitleRequest
 import com.example.lib4gz.fisher.repo.FisherQuestionRepo
+import com.example.lib4gz.fisher.repo.FisherQuizKey
 import com.example.lib4gz.fisher.repo.FisherQuizRepo
 import com.example.lib4gz.race.repo.RaceQuestionRepo
 import org.springframework.http.HttpStatus
@@ -33,6 +38,9 @@ import java.util.Locale
 interface FisherQuizService {
 
     fun listQuizzes(courseId: String, userId: String): Flux<FisherQuizSummary>
+
+    /** One page of the quizzes, latest change first. [limit] and [cursor] are the raw query text. */
+    fun pageQuizzes(courseId: String, userId: String, limit: String?, cursor: String?): Mono<CursorPage<FisherQuizSummary>>
 
     fun createQuiz(courseId: String, userId: String, request: FisherQuizTitleRequest): Mono<FisherQuizResponse>
 
@@ -180,6 +188,20 @@ class FisherQuizServiceImpl(
                 .map { fisherMapper.toSummary(it, counts[it.id] ?: 0) }
         }.flatMapMany { Flux.fromIterable(it) }
             .subscribeOn(Schedulers.boundedElastic())
+    }
+
+    override fun pageQuizzes(courseId: String, userId: String, limit: String?, cursor: String?): Mono<CursorPage<FisherQuizSummary>> {
+        return Mono.fromCallable {
+            requireTeacher(courseId, userId)
+            val size = PageLimit.of(limit)
+            val after = Cursor.decode(cursor, 2)?.let { FisherQuizKey(Cursor.long(it[0]), it[1]) }
+            val quizzes = fisherQuizRepo.findPage(courseId, after, size + 1)
+            // Counted for this page's quizzes only, in one grouped query.
+            val shown = quizzes.take(size)
+            val counts = if (shown.isEmpty()) emptyMap() else fisherQuestionRepo.countForQuizzes(shown.map { it.id })
+                .associate { row -> row[0] as String to (row[1] as Number).toInt() }
+            cursorPageOf(quizzes, size, { Cursor.encode(it.updatedAt, it.id) }) { fisherMapper.toSummary(it, counts[it.id] ?: 0) }
+        }.subscribeOn(Schedulers.boundedElastic())
     }
 
     override fun createQuiz(courseId: String, userId: String, request: FisherQuizTitleRequest): Mono<FisherQuizResponse> {

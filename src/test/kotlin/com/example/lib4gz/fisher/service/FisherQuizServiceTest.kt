@@ -18,7 +18,9 @@ import com.example.lib4gz.fisher.model.payload.FisherCopyRequest
 import com.example.lib4gz.fisher.model.payload.FisherQuestionDraft
 import com.example.lib4gz.fisher.model.payload.FisherQuestionOrderRequest
 import com.example.lib4gz.fisher.model.payload.FisherQuizTitleRequest
+import com.example.lib4gz.common.paging.Cursor
 import com.example.lib4gz.fisher.repo.FisherQuestionRepo
+import com.example.lib4gz.fisher.repo.FisherQuizKey
 import com.example.lib4gz.fisher.repo.FisherQuizRepo
 import com.example.lib4gz.race.model.entity.RaceQuestion
 import com.example.lib4gz.race.repo.RaceQuestionRepo
@@ -257,6 +259,83 @@ class FisherQuizServiceTest {
         `when`(fisherQuestionRepo.countPerQuiz(course)).thenReturn(listOf(arrayOf<Any>("fqz_1", 3L)))
         val list = service.listQuizzes(course, teacher).collectList().block()!!
         assertEquals(listOf("fqz_1" to 3, "fqz_0" to 0), list.map { it.id to it.questionCount })
+    }
+
+    // ---- the list, a page at a time ----
+
+    private fun quizAt(id: String, at: Long) = FisherQuiz(id = id, courseId = course, authorId = teacher, title = "Q $id", updatedAt = at)
+
+    @Test
+    fun `a page of quizzes refuses a student and a stranger before any input is read or any row`() {
+        for (cursor in listOf(null, "!!not-a-cursor")) {
+            assertThrows(UnauthorizedException::class.java) { service.pageQuizzes(course, student, "6", cursor).block() }
+            assertThrows(UnauthorizedException::class.java) { service.pageQuizzes(course, "usr_stranger", "6", cursor).block() }
+        }
+        verifyNoInteractions(fisherQuizRepo, fisherQuestionRepo)
+    }
+
+    @Test
+    fun `a page of quizzes of an unknown course is a 404`() {
+        `when`(courseRepo.existsById("crs_gone")).thenReturn(false)
+        assertThrows(ResourceNotFoundException::class.java) { service.pageQuizzes("crs_gone", teacher, "6", null).block() }
+        verifyNoInteractions(fisherQuizRepo, fisherQuestionRepo)
+    }
+
+    @Test
+    fun `a page of quizzes reads limit plus one, the limit clamped to 1 to 100 and 20 when it is no number`() {
+        for ((raw, size) in listOf("6" to 6, "500" to 100, "0" to 1, "-4" to 1, "" to 20, "abc" to 20, null to 20)) {
+            `when`(fisherQuizRepo.findPage(course, null, size + 1)).thenReturn(emptyList())
+            service.pageQuizzes(course, teacher, raw, null).block()
+            verify(fisherQuizRepo, org.mockito.Mockito.atLeastOnce()).findPage(course, null, size + 1)
+        }
+    }
+
+    @Test
+    fun `a page has nextCursor only when the extra row came back, and it names the last kept quiz`() {
+        val rows = listOf(quizAt("fqz_c", 300), quizAt("fqz_b", 200), quizAt("fqz_a", 100))
+        `when`(fisherQuizRepo.findPage(course, null, 3)).thenReturn(rows)
+        `when`(fisherQuestionRepo.countForQuizzes(listOf("fqz_c", "fqz_b"))).thenReturn(listOf(arrayOf<Any>("fqz_b", 4L)))
+
+        val page = service.pageQuizzes(course, teacher, "2", null).block()!!
+
+        assertEquals(listOf("fqz_c" to 0, "fqz_b" to 4), page.items.map { it.id to it.questionCount })
+        assertEquals(listOf("200", "fqz_b"), Cursor.decode(page.nextCursor, 2))
+
+        `when`(fisherQuizRepo.findPage(course, null, 4)).thenReturn(rows)
+        `when`(fisherQuestionRepo.countForQuizzes(listOf("fqz_c", "fqz_b", "fqz_a"))).thenReturn(emptyList())
+        val last = service.pageQuizzes(course, teacher, "3", null).block()!!
+        assertEquals(3, last.items.size)
+        assertNull(last.nextCursor)
+    }
+
+    @Test
+    fun `the cursor reaches the query as the last quiz's update time and id`() {
+        `when`(fisherQuizRepo.findPage(course, FisherQuizKey(200, "fqz_b"), 3)).thenReturn(emptyList())
+        val page = service.pageQuizzes(course, teacher, "2", Cursor.encode(200L, "fqz_b")).block()!!
+        assertTrue(page.items.isEmpty())
+        verify(fisherQuizRepo).findPage(course, FisherQuizKey(200, "fqz_b"), 3)
+    }
+
+    @Test
+    fun `question counts are asked for the page's quizzes only, never for the whole course, none for an empty page`() {
+        val rows = listOf(quizAt("fqz_c", 300), quizAt("fqz_b", 200), quizAt("fqz_a", 100))
+        `when`(fisherQuizRepo.findPage(course, null, 3)).thenReturn(rows)
+        `when`(fisherQuestionRepo.countForQuizzes(listOf("fqz_c", "fqz_b"))).thenReturn(emptyList())
+        service.pageQuizzes(course, teacher, "2", null).block()
+        verify(fisherQuestionRepo).countForQuizzes(listOf("fqz_c", "fqz_b"))
+        verify(fisherQuestionRepo, never()).countPerQuiz(anyString())
+
+        `when`(fisherQuizRepo.findPage(course, null, 21)).thenReturn(emptyList())
+        service.pageQuizzes(course, teacher, null, null).block()
+        verify(fisherQuestionRepo, org.mockito.Mockito.times(1)).countForQuizzes(anyValue<Collection<String>>())
+    }
+
+    @Test
+    fun `a malformed cursor is a 400 and nothing is read`() {
+        for (bad in listOf("!!", "abc", Cursor.encode("only-one"), Cursor.encode("not-a-number", "fqz_b"))) {
+            assertThrows(BadRequestException::class.java, { service.pageQuizzes(course, teacher, "6", bad).block() }, bad)
+        }
+        verifyNoInteractions(fisherQuizRepo, fisherQuestionRepo)
     }
 
     // ---- titles ----

@@ -1,6 +1,7 @@
 package com.example.lib4gz.fisher.controller
 
 import com.example.lib4gz.common.config.common.PZRequestHeader
+import com.example.lib4gz.common.paging.CursorPage
 import com.example.lib4gz.fisher.model.payload.FisherCopyRequest
 import com.example.lib4gz.fisher.model.payload.FisherQuestionDraft
 import com.example.lib4gz.fisher.model.payload.FisherQuestionOrderRequest
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import reactor.core.publisher.Flux
@@ -36,6 +38,20 @@ class FisherQuizController(
         @RequestHeader(PZRequestHeader.USER_ID) userId: String
     ): Flux<FisherQuizSummary> {
         return fisherQuizService.listQuizzes(courseId, userId)
+    }
+
+    /**
+     * The same list a page at a time, latest change first. Chosen over the handler above whenever
+     * the request names `limit`, even empty or not a number (then 20).
+     */
+    @GetMapping("/quizzes", params = ["limit"])
+    fun pageQuizzes(
+        @PathVariable courseId: String,
+        @RequestParam(required = false) limit: String?,
+        @RequestParam(required = false) cursor: String?,
+        @RequestHeader(PZRequestHeader.USER_ID) userId: String
+    ): Mono<CursorPage<FisherQuizSummary>> {
+        return fisherQuizService.pageQuizzes(courseId, userId, limit, cursor)
     }
 
     @PostMapping("/quizzes")

@@ -39,6 +39,19 @@ data class RaceQuestionResponse(
     val updatedAt: Long
 )
 
+// GET /courses/{courseId}/game-questions/counts: how many shown questions the course holds, in all
+// and per module. No text, options or key.
+data class GameQuestionCountsResponse(
+    val total: Long,
+    /** By module id. A module holding no question is absent. */
+    val modules: List<GameQuestionModuleCount>
+)
+
+data class GameQuestionModuleCount(
+    val moduleId: String,
+    val count: Long
+)
+
 // POST /courses/{courseId}/games/lightning-kart/races
 data class StartRaceRequest(
     /** Null for a race over the whole course. */

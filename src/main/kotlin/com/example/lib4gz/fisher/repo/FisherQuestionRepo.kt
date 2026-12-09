@@ -20,6 +20,10 @@ interface FisherQuestionRepo : JpaRepository<FisherQuestion, String> {
     @Query("SELECT q.quizId, COUNT(q) FROM FisherQuestion q WHERE q.courseId = :courseId GROUP BY q.quizId")
     fun countPerQuiz(courseId: String): List<Array<Any>>
 
+    /** `[quizId, count]` for each of [quizIds] with at least one shown question. */
+    @Query("SELECT q.quizId, COUNT(q) FROM FisherQuestion q WHERE q.quizId IN :quizIds GROUP BY q.quizId")
+    fun countForQuizzes(quizIds: Collection<String>): List<Array<Any>>
+
     // The hide* updates serve a parent's delete. `NOW()` is the transaction's start, the same value
     // the parent's own `@SQLDelete` writes, so one timestamp finds the whole delete.
 

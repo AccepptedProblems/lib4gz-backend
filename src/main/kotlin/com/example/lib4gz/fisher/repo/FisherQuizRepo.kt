@@ -9,7 +9,7 @@ import org.springframework.data.jpa.repository.Query
 import org.springframework.stereotype.Repository
 
 @Repository
-interface FisherQuizRepo : JpaRepository<FisherQuiz, String> {
+interface FisherQuizRepo : JpaRepository<FisherQuiz, String>, FisherQuizPageRepo {
 
     /** A course's shown quizzes, latest change first. */
     fun findByCourseIdOrderByUpdatedAtDesc(courseId: String): List<FisherQuiz>

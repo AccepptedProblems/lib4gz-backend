@@ -4,6 +4,10 @@ import com.example.lib4gz.auth.repo.UserRepo
 import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
+import com.example.lib4gz.common.paging.Cursor
+import com.example.lib4gz.common.paging.CursorPage
+import com.example.lib4gz.common.paging.PageLimit
+import com.example.lib4gz.common.paging.cursorPageOf
 import com.example.lib4gz.courses.repo.CourseRepo
 import com.example.lib4gz.courses.repo.ModuleRepo
 import com.example.lib4gz.courses.service.EnrollmentService
@@ -21,6 +25,7 @@ import com.example.lib4gz.race.model.payload.DrawRequest
 import com.example.lib4gz.race.model.payload.DrawResponse
 import com.example.lib4gz.race.model.payload.DrawResult
 import com.example.lib4gz.race.model.payload.FinishRaceRequest
+import com.example.lib4gz.race.model.payload.GameQuestionCountsResponse
 import com.example.lib4gz.race.model.payload.LeaderboardResponse
 import com.example.lib4gz.race.model.payload.RaceLook
 import com.example.lib4gz.race.model.payload.RaceQuestionResponse
@@ -32,6 +37,7 @@ import com.example.lib4gz.race.model.payload.WalletDraws
 import com.example.lib4gz.race.model.payload.WalletResponse
 import com.example.lib4gz.race.repo.RaceDrawRepo
 import com.example.lib4gz.race.repo.RaceGarageRepo
+import com.example.lib4gz.race.repo.RaceQuestionKey
 import com.example.lib4gz.race.repo.RaceQuestionRepo
 import com.example.lib4gz.race.repo.RaceRepo
 import com.example.lib4gz.race.repo.RaceResultRepo
@@ -54,6 +60,12 @@ import java.util.Random
 interface RaceService {
 
     fun listQuestions(courseId: String, userId: String): Flux<RaceQuestionResponse>
+
+    /** The bank a page at a time, in the list's order. [moduleId] blank or null means the whole course. */
+    fun pageQuestions(courseId: String, userId: String, limit: String?, cursor: String?, moduleId: String?): Mono<CursorPage<RaceQuestionResponse>>
+
+    /** How many shown questions the course holds, in all and per module. */
+    fun countQuestions(courseId: String, userId: String): Mono<GameQuestionCountsResponse>
 
     fun addQuestions(courseId: String, userId: String, request: AddGameQuestionsRequest): Flux<RaceQuestionResponse>
 
@@ -147,15 +159,52 @@ class RaceServiceImpl(
 
     override fun listQuestions(courseId: String, userId: String): Flux<RaceQuestionResponse> {
         return Mono.fromCallable {
-            requireCourse(courseId)
-            val teacher = enrollmentService.isTeacherInCourse(courseId, userId)
-            if (!teacher && !enrollmentService.isEnrolledInCourse(courseId, userId)) {
-                throw UnauthorizedException(NOT_ENROLLED)
-            }
+            val teacher = requireBankReader(courseId, userId)
             raceQuestionRepo.findByCourseIdOrderByOrderIndexAscCreatedAtAsc(courseId)
                 .map { raceMapper.toResponse(it, teacher) }
         }.flatMapMany { Flux.fromIterable(it) }
             .subscribeOn(Schedulers.boundedElastic())
+    }
+
+    override fun pageQuestions(
+        courseId: String,
+        userId: String,
+        limit: String?,
+        cursor: String?,
+        moduleId: String?
+    ): Mono<CursorPage<RaceQuestionResponse>> {
+        return Mono.fromCallable {
+            // Before any input is read: someone outside the course learns nothing from a bad cursor.
+            val teacher = requireBankReader(courseId, userId)
+            val size = PageLimit.of(limit)
+            val after = Cursor.decode(cursor, 3)?.let { RaceQuestionKey(Cursor.int(it[0]), Cursor.long(it[1]), it[2]) }
+            val module = moduleId?.trim()?.ifEmpty { null }
+            // No module id holds a NUL, and Postgres refuses one in a parameter: nothing to ask for.
+            if (module != null && module.contains('\u0000')) return@fromCallable CursorPage(emptyList(), null)
+            val rows = raceQuestionRepo.findCoursePage(courseId, module, after, size + 1)
+            cursorPageOf(rows, size, { Cursor.encode(it.orderIndex, it.createdAt, it.id) }) { raceMapper.toResponse(it, teacher) }
+        }.subscribeOn(Schedulers.boundedElastic())
+    }
+
+    override fun countQuestions(courseId: String, userId: String): Mono<GameQuestionCountsResponse> {
+        return Mono.fromCallable {
+            requireBankReader(courseId, userId)
+            val modules = raceQuestionRepo.countByModule(courseId)
+            GameQuestionCountsResponse(total = modules.sumOf { it.count }, modules = modules)
+        }.subscribeOn(Schedulers.boundedElastic())
+    }
+
+    /**
+     * The bank's read check, the same for the list, the page and the counts: the course exists, then
+     * the caller teaches it or is enrolled in it. True for a teacher, who alone gets options and keys.
+     */
+    private fun requireBankReader(courseId: String, userId: String): Boolean {
+        requireCourse(courseId)
+        val teacher = enrollmentService.isTeacherInCourse(courseId, userId)
+        if (!teacher && !enrollmentService.isEnrolledInCourse(courseId, userId)) {
+            throw UnauthorizedException(NOT_ENROLLED)
+        }
+        return teacher
     }
 
     override fun addQuestions(courseId: String, userId: String, request: AddGameQuestionsRequest): Flux<RaceQuestionResponse> {

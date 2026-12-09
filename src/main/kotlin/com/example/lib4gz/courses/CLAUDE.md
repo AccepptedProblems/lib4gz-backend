@@ -43,6 +43,18 @@ Entry points: `service/EnrollmentService.kt` (who may do what), `service/Syllabu
 - No uniqueness rule on `order_index`. Lists order by position, then `createdAt`. A reorder
   takes every visible id of the parent, rejects any other list with a 400, and rewrites the
   positions as entity writes so freshness sees them.
+- `GET /v1/courses/{courseId}/enrollments` has two handlers until the last backend release
+  of the cursor pagination plan: a request that names `limit`, even empty or not a number
+  (then 20), gets one `CursorPage`; any other gets the whole list as a bare array.
+- The page is newest first by `(created_at DESC, id DESC)`, the order of the index `V16` adds.
+  The teacher check runs before the cursor, `status` or `q` is read. `status` is a comma list
+  of states, any case; an unknown one is a 400. `q` is trimmed, cut to 100 characters, and
+  matches the user's name or email without case; `%`, `_` and `!` match themselves (`!` is the
+  LIKE escape). The query is built in `repo/EnrollmentPageRepo.kt`, the user fetched with it.
+- `GET /v1/courses/{id}?expand=pendingCount` sets `pendingEnrollmentCount` to the course's
+  PENDING enrollments for a teacher of the course, and null for anyone else or without the
+  token. `CourseServiceImpl.isTeacher` decides it from the caller's enrollment the read already
+  loads, and must match `isTeacherInCourse`.
 - `Module` and `Lesson` carry `@DynamicUpdate`, so an update writes only the columns it
   changed. A full-row update from an entity loaded before a concurrent delete would write
   `deleted_at` back to null and bring the row back.
@@ -61,5 +73,7 @@ Entry points: `service/EnrollmentService.kt` (who may do what), `service/Syllabu
 
 ## Verify
 
-`service/FreshnessServiceImplTest` is the only test for this module. Enrollment, course,
-lesson and progress logic have none.
+`./gradlew test --tests "com.example.lib4gz.courses.*"`. It covers freshness, the enrollment
+page and its routing, and the course read's `pendingCount`. `service/EnrollmentDatabaseTest`
+runs only in the migration check of `src/main/resources/db/migration/CLAUDE.md`. Other
+enrollment, course, lesson and progress logic has no test.

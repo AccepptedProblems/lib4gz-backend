@@ -1,8 +1,13 @@
 package com.example.lib4gz.courses.service
 
 import com.example.lib4gz.auth.repo.UserRepo
+import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
+import com.example.lib4gz.common.paging.Cursor
+import com.example.lib4gz.common.paging.CursorPage
+import com.example.lib4gz.common.paging.PageLimit
+import com.example.lib4gz.common.paging.cursorPageOf
 import com.example.lib4gz.courses.model.entity.Enrollment
 import com.example.lib4gz.courses.model.entity.EnrollmentRole
 import com.example.lib4gz.courses.model.entity.EnrollmentStatus
@@ -11,6 +16,7 @@ import com.example.lib4gz.courses.model.payload.EnrollmentRequest
 import com.example.lib4gz.courses.model.payload.EnrollmentResponse
 import com.example.lib4gz.courses.model.payload.UpdateEnrollmentRequest
 import com.example.lib4gz.courses.repo.CourseRepo
+import com.example.lib4gz.courses.repo.EnrollmentKey
 import com.example.lib4gz.courses.repo.EnrollmentRepo
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -32,6 +38,19 @@ interface EnrollmentService {
     fun removeEnrollment(enrollmentId: String, userId: String): Mono<Void>
 
     fun listCourseEnrollments(courseId: String, userId: String): Flux<EnrollmentResponse>
+
+    /**
+     * One page of a course's enrollments, newest first. Every argument is the raw query text:
+     * [status] a comma list of states, [q] a search on the user's name or email.
+     */
+    fun pageCourseEnrollments(
+        courseId: String,
+        userId: String,
+        limit: String?,
+        cursor: String?,
+        status: String?,
+        q: String?,
+    ): Mono<CursorPage<EnrollmentResponse>>
 
     fun getUserEnrollment(courseId: String, userId: String): Mono<EnrollmentResponse>
 
@@ -177,6 +196,31 @@ class EnrollmentServiceImpl(
          .subscribeOn(Schedulers.boundedElastic())
     }
 
+    override fun pageCourseEnrollments(
+        courseId: String,
+        userId: String,
+        limit: String?,
+        cursor: String?,
+        status: String?,
+        q: String?,
+    ): Mono<CursorPage<EnrollmentResponse>> {
+        return Mono.fromCallable {
+            val course = courseRepo.findById(courseId).orElseThrow {
+                ResourceNotFoundException("Course not found with id: $courseId")
+            }
+
+            // Before any input is read: a non-teacher learns nothing from a bad cursor or state.
+            if (!isTeacherInCourse(courseId, userId)) {
+                throw UnauthorizedException("Only teachers can view all enrollments")
+            }
+
+            val size = PageLimit.of(limit)
+            val after = Cursor.decode(cursor, 2)?.let { EnrollmentKey(Cursor.long(it[0]), it[1]) }
+            val rows = enrollmentRepo.findCoursePage(courseId, parseStatuses(status), searchPattern(q), after, size + 1)
+            cursorPageOf(rows, size, { Cursor.encode(it.createdAt, it.id) }) { enrollmentMapper.toResponse(it, course.title) }
+        }.subscribeOn(Schedulers.boundedElastic())
+    }
+
     override fun getUserEnrollment(courseId: String, userId: String): Mono<EnrollmentResponse> {
         return Mono.fromCallable {
             val enrollment = enrollmentRepo.findByCourse_IdAndUser_Id(courseId, userId)
@@ -204,4 +248,28 @@ class EnrollmentServiceImpl(
 
         return enrollmentRepo.findActiveEnrollment(courseId, userId) != null
     }
+}
+
+/** A comma list of states, any case, blanks ignored. Empty means every state. */
+private fun parseStatuses(raw: String?): Set<EnrollmentStatus> =
+    raw.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.map { name ->
+        EnrollmentStatus.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
+            ?: throw BadRequestException(
+                "The state filter can only hold pending, active, rejected or inactive."
+            )
+    }.toSet()
+
+private const val SEARCH_MAX_LENGTH = 100
+
+/**
+ * The search text as a LIKE pattern escaped with `!`, or null for no search. NUL characters are
+ * removed first (Postgres refuses them in a parameter), then it is trimmed and cut to its first
+ * [SEARCH_MAX_LENGTH] characters rather than refused.
+ */
+private fun searchPattern(raw: String?): String? {
+    var text = raw?.replace("\u0000", "")?.trim().orEmpty().take(SEARCH_MAX_LENGTH)
+    if (text.isNotEmpty() && text.last().isHighSurrogate()) text = text.dropLast(1)
+    if (text.isEmpty()) return null
+    val escaped = text.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    return "%$escaped%"
 }

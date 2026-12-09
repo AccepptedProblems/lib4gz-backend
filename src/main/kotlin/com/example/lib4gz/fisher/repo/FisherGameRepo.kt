@@ -9,7 +9,7 @@ import org.springframework.data.jpa.repository.Query
 import org.springframework.stereotype.Repository
 
 @Repository
-interface FisherGameRepo : JpaRepository<FisherGame, String> {
+interface FisherGameRepo : JpaRepository<FisherGame, String>, FisherGamePageRepo {
 
     // Reads with no lock. A read that finds an expired game ends it through a locking query below,
     // in a transaction of its own, never on the row read here.

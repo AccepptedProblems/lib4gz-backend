@@ -7,6 +7,9 @@ import com.example.lib4gz.auth.service.passThroughTransactionTemplate
 import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
+import com.example.lib4gz.common.paging.Cursor
+import com.example.lib4gz.race.model.payload.GameQuestionModuleCount
+import com.example.lib4gz.race.repo.RaceQuestionKey
 import com.example.lib4gz.courses.model.entity.Course
 import com.example.lib4gz.courses.model.entity.Module
 import com.example.lib4gz.courses.repo.CourseRepo
@@ -175,6 +178,132 @@ class RaceServiceImplTest {
     @Test
     fun `the question list is refused to someone not enrolled`() {
         assertThrows(UnauthorizedException::class.java) { service.listQuestions("crs_1", "usr_stranger").collectList().block() }
+    }
+
+    // ---- the bank a page at a time, and its counts ----
+
+    private fun page(userId: String = "usr_teacher", limit: String? = null, cursor: String? = null, moduleId: String? = null, courseId: String = "crs_1") =
+        service.pageQuestions(courseId, userId, limit, cursor, moduleId).block()!!
+
+    private fun pagedQuestion(id: String, orderIndex: Int, createdAt: Long, correctIndex: Int = 1) =
+        bankQuestion(id, correctIndex = correctIndex).copy(orderIndex = orderIndex, createdAt = createdAt)
+
+    private fun assertBankNotRead() {
+        verify(raceQuestionRepo, never()).findCoursePage(anyValue(), anyValue(), anyValue(), ArgumentMatchers.anyInt())
+        verify(raceQuestionRepo, never()).countByModule(anyValue())
+        verify(raceQuestionRepo, never()).findByCourseIdOrderByOrderIndexAscCreatedAtAsc(anyValue())
+    }
+
+    @Test
+    fun `someone neither teaching nor enrolled is refused the page and the counts before any row is read, whatever the cursor`() {
+        val refusals = listOf(
+            assertThrows(UnauthorizedException::class.java) { page("usr_stranger") },
+            assertThrows(UnauthorizedException::class.java) { page("usr_stranger", limit = "5", cursor = "not a cursor", moduleId = "mod_a") },
+            assertThrows(UnauthorizedException::class.java) { service.countQuestions("crs_1", "usr_stranger").block() }
+        )
+        refusals.forEach { assertEquals("You need an active enrollment in this course to race", it.message) }
+        assertBankNotRead()
+    }
+
+    @Test
+    fun `an unknown course is a 404 on the page and the counts, before anyone's access is asked`() {
+        val missing = listOf(
+            assertThrows(ResourceNotFoundException::class.java) { page(courseId = "crs_none", cursor = "not a cursor") },
+            assertThrows(ResourceNotFoundException::class.java) { service.countQuestions("crs_none", "usr_teacher").block() }
+        )
+        missing.forEach { assertEquals("Course not found with id: crs_none", it.message) }
+        verify(enrollmentService, never()).isTeacherInCourse(anyValue(), anyValue())
+        verify(enrollmentService, never()).isEnrolledInCourse(anyValue(), anyValue())
+        assertBankNotRead()
+    }
+
+    @Test
+    fun `the page asks for one row more than the clamped limit`() {
+        for ((raw, asked) in listOf(null to 21, "" to 21, "abc" to 21, "7" to 8, "0" to 2, "-3" to 2, "500" to 101, "100" to 101)) {
+            page(limit = raw)
+            verify(raceQuestionRepo).findCoursePage("crs_1", null, null, asked)
+            org.mockito.Mockito.clearInvocations(raceQuestionRepo)
+        }
+    }
+
+    @Test
+    fun `a next marker comes with limit plus one rows and points after the last row shown, and none comes otherwise`() {
+        val rows = listOf(pagedQuestion("rqn_1", 0, 10), pagedQuestion("rqn_2", 0, 10), pagedQuestion("rqn_3", 1, 5))
+        `when`(raceQuestionRepo.findCoursePage("crs_1", null, null, 3)).thenReturn(rows)
+        `when`(raceQuestionRepo.findCoursePage("crs_1", null, null, 4)).thenReturn(rows)
+
+        val full = page(limit = "2")
+        val last = page(limit = "3")
+
+        assertEquals(listOf("rqn_1", "rqn_2"), full.items.map { it.id })
+        assertEquals(Cursor.encode(0, 10L, "rqn_2"), full.nextCursor)
+        assertEquals(listOf("rqn_1", "rqn_2", "rqn_3"), last.items.map { it.id })
+        assertNull(last.nextCursor)
+
+        page(limit = "2", cursor = full.nextCursor)
+        verify(raceQuestionRepo).findCoursePage("crs_1", null, RaceQuestionKey(0, 10L, "rqn_2"), 3)
+    }
+
+    @Test
+    fun `a malformed cursor, one with a part that is not a number and one of the wrong length are 400s that read nothing`() {
+        for (bad in listOf("%%%", "bm90LWEtY3Vyc29y", Cursor.encode("x", 10L, "rqn_1"), Cursor.encode(0, "y", "rqn_1"), Cursor.encode(0, 10L))) {
+            val refusal = assertThrows(BadRequestException::class.java) { page("usr_student", cursor = bad) }
+            assertEquals("This page link is no longer valid. Go back to the first page.", refusal.message)
+        }
+        verify(raceQuestionRepo, never()).findCoursePage(anyValue(), anyValue(), anyValue(), ArgumentMatchers.anyInt())
+    }
+
+    @Test
+    fun `a blank or absent module means the whole course, and a module is passed on as given`() {
+        page(moduleId = null)
+        page(moduleId = "")
+        page(moduleId = "   ")
+        verify(raceQuestionRepo, times(3)).findCoursePage("crs_1", null, null, 21)
+        page(moduleId = "mod_a")
+        verify(raceQuestionRepo).findCoursePage("crs_1", "mod_a", null, 21)
+    }
+
+    @Test
+    fun `a module id holding a NUL is an empty page with no marker, and the bank is not read`() {
+        for (bad in listOf("\u0000", "mod_a\u0000", " \u0000 ")) {
+            val result = page("usr_student", moduleId = bad)
+            assertTrue(result.items.isEmpty())
+            assertNull(result.nextCursor)
+        }
+        verify(raceQuestionRepo, never()).findCoursePage(anyValue(), anyValue(), anyValue(), ArgumentMatchers.anyInt())
+    }
+
+    @Test
+    fun `a student's page carries no options and no key, and a teacher's carries both`() {
+        `when`(raceQuestionRepo.findCoursePage("crs_1", "mod_a", null, 21))
+            .thenReturn(listOf(pagedQuestion("rqn_1", 0, 10, correctIndex = 1), pagedQuestion("rqn_2", 1, 10, correctIndex = 0)))
+
+        val forStudent = page("usr_student", moduleId = "mod_a")
+        val forTeacher = page("usr_teacher", moduleId = "mod_a")
+
+        assertEquals(listOf("rqn_1", "rqn_2"), forStudent.items.map { it.id })
+        forStudent.items.forEach {
+            assertTrue(it.options.isEmpty())
+            assertNull(it.correctIndex)
+            assertEquals("Q ${it.id}", it.content)
+        }
+        assertEquals(listOf(listOf("Paris", "Rome"), listOf("Paris", "Rome")), forTeacher.items.map { it.options })
+        assertEquals(listOf(1, 0), forTeacher.items.map { it.correctIndex })
+    }
+
+    @Test
+    fun `the counts sum to the total, and an empty bank is 0 with no modules`() {
+        `when`(raceQuestionRepo.countByModule("crs_1"))
+            .thenReturn(listOf(GameQuestionModuleCount("mod_a", 3), GameQuestionModuleCount("mod_b", 40)))
+
+        val forStudent = service.countQuestions("crs_1", "usr_student").block()!!
+        assertEquals(43L, forStudent.total)
+        assertEquals(listOf("mod_a" to 3L, "mod_b" to 40L), forStudent.modules.map { it.moduleId to it.count })
+
+        `when`(raceQuestionRepo.countByModule("crs_1")).thenReturn(emptyList())
+        val empty = service.countQuestions("crs_1", "usr_teacher").block()!!
+        assertEquals(0L, empty.total)
+        assertTrue(empty.modules.isEmpty())
     }
 
     // ---- the bank's own calls: add, change, delete ----

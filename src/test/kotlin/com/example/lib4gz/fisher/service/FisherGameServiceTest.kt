@@ -14,6 +14,8 @@ import com.example.lib4gz.fisher.model.entity.FisherGamePlayer
 import com.example.lib4gz.fisher.model.entity.FisherGameState
 import com.example.lib4gz.fisher.model.entity.FisherQuiz
 import com.example.lib4gz.fisher.model.payload.FisherOpenRoomRequest
+import com.example.lib4gz.common.paging.Cursor
+import com.example.lib4gz.fisher.repo.FisherFinishedKey
 import com.example.lib4gz.fisher.repo.FisherGamePlayerRepo
 import com.example.lib4gz.fisher.repo.FisherGameRepo
 import com.example.lib4gz.fisher.repo.FisherQuestionRepo
@@ -464,6 +466,99 @@ class FisherGameServiceTest {
 
         assertEquals(listOf("fgm_2" to 7, "fgm_1" to 0), list.map { it.id to it.players })
         assertEquals("Sea creatures", list.first().quizTitle)
+    }
+
+    // ---- the finished list, a page at a time ----
+
+    private fun finishedAt(id: String, at: Long) = finished(id).also { it.finishedAt = at }
+
+    @Test
+    fun `a page of finished games refuses a student before any input is read or any row`() {
+        for (cursor in listOf(null, "!!not-a-cursor")) {
+            assertThrows(UnauthorizedException::class.java) { service.pageFinished(course, student, "6", cursor).block() }
+            assertThrows(UnauthorizedException::class.java) { service.pageFinished(course, stranger, "6", cursor).block() }
+        }
+        verifyNoInteractions(fisherGameRepo, fisherGamePlayerRepo)
+    }
+
+    @Test
+    fun `a page of finished games of an unknown course is a 404`() {
+        `when`(courseRepo.existsById("crs_gone")).thenReturn(false)
+        assertThrows(ResourceNotFoundException::class.java) { service.pageFinished("crs_gone", host, "6", null).block() }
+        verifyNoInteractions(fisherGameRepo)
+    }
+
+    @Test
+    fun `a page of finished games reads limit plus one, the limit clamped to 1 to 100 and 20 when it is no number`() {
+        for ((raw, size) in listOf("6" to 6, "500" to 100, "0" to 1, "-4" to 1, "" to 20, "abc" to 20, null to 20)) {
+            `when`(fisherGameRepo.findFinishedPage(course, null, size + 1)).thenReturn(emptyList())
+            service.pageFinished(course, host, raw, null).block()
+            verify(fisherGameRepo, org.mockito.Mockito.atLeastOnce()).findFinishedPage(course, null, size + 1)
+        }
+    }
+
+    @Test
+    fun `a page has nextCursor only when the extra row came back, and it names the last kept game`() {
+        val rows = listOf(finishedAt("fgm_c", 300), finishedAt("fgm_b", 200), finishedAt("fgm_a", 100))
+        `when`(fisherGameRepo.findFinishedPage(course, null, 3)).thenReturn(rows)
+        `when`(fisherGamePlayerRepo.countRanked(listOf("fgm_c", "fgm_b"))).thenReturn(listOf(arrayOf<Any>("fgm_b", 4L)))
+
+        val page = service.pageFinished(course, host, "2", null).block()!!
+
+        assertEquals(listOf("fgm_c" to 0, "fgm_b" to 4), page.items.map { it.id to it.players })
+        assertEquals(listOf("200", "fgm_b"), Cursor.decode(page.nextCursor, 2))
+
+        `when`(fisherGameRepo.findFinishedPage(course, null, 4)).thenReturn(rows)
+        val last = service.pageFinished(course, host, "3", null).block()!!
+        assertEquals(3, last.items.size)
+        assertNull(last.nextCursor)
+    }
+
+    @Test
+    fun `the cursor reaches the query as the last game's finish time and id`() {
+        `when`(fisherGameRepo.findFinishedPage(course, FisherFinishedKey(200, "fgm_b"), 3)).thenReturn(emptyList())
+        val page = service.pageFinished(course, host, "2", Cursor.encode(200L, "fgm_b")).block()!!
+        assertTrue(page.items.isEmpty())
+        assertNull(page.nextCursor)
+        verify(fisherGameRepo).findFinishedPage(course, FisherFinishedKey(200, "fgm_b"), 3)
+    }
+
+    @Test
+    fun `ranked players are counted for the page's games only, in one query, and none for an empty page`() {
+        val rows = listOf(finishedAt("fgm_c", 300), finishedAt("fgm_b", 200), finishedAt("fgm_a", 100))
+        `when`(fisherGameRepo.findFinishedPage(course, null, 3)).thenReturn(rows)
+        `when`(fisherGamePlayerRepo.countRanked(anyValue<Collection<String>>())).thenReturn(emptyList())
+        service.pageFinished(course, host, "2", null).block()
+        verify(fisherGamePlayerRepo).countRanked(listOf("fgm_c", "fgm_b"))
+        verify(fisherGamePlayerRepo, never()).countRanked(listOf("fgm_c", "fgm_b", "fgm_a"))
+
+        `when`(fisherGameRepo.findFinishedPage(course, null, 21)).thenReturn(emptyList())
+        service.pageFinished(course, host, null, null).block()
+        verify(fisherGamePlayerRepo, org.mockito.Mockito.times(1)).countRanked(anyValue<Collection<String>>())
+    }
+
+    @Test
+    fun `a malformed cursor is a 400 and nothing is read or settled`() {
+        for (bad in listOf("!!", "abc", Cursor.encode("only-one"), Cursor.encode("not-a-number", "fgm_b"))) {
+            assertThrows(BadRequestException::class.java, { service.pageFinished(course, host, "6", bad).block() }, bad)
+        }
+        verifyNoInteractions(fisherGameRepo, fisherGamePlayerRepo)
+    }
+
+    @Test
+    fun `a page of finished games still settles the course's expired game first`() {
+        val stale = game(state = FisherGameState.RUNNING, lastActivity = NOW - 20 * MINUTE)
+        `when`(fisherGameRepo.findByCourseIdAndStateIn(course, UNFINISHED)).thenReturn(listOf(stale.copy()))
+        `when`(fisherGameRepo.lockById("fgm_1")).thenReturn(stale)
+        `when`(fisherGamePlayerRepo.findByGameIdOrderBySlotAsc("fgm_1")).thenReturn(listOf(player("usr_a", 0, 700)))
+        `when`(fisherGameRepo.findFinishedPage(course, null, 21)).thenReturn(listOf(stale))
+
+        service.pageFinished(course, host, null, null).block()
+
+        val order = inOrder(fisherGameRepo)
+        order.verify(fisherGameRepo).lockById("fgm_1")
+        order.verify(fisherGameRepo).findFinishedPage(course, null, 21)
+        assertEquals(FisherGameState.FINISHED, stale.state)
     }
 
     // ---- the quiz delete's check ----

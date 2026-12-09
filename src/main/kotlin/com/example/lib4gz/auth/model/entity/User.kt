@@ -1,6 +1,7 @@
 package com.example.lib4gz.auth.model.entity
 
 import jakarta.persistence.*
+import org.hibernate.annotations.BatchSize
 import org.hibernate.annotations.SQLDelete
 import java.time.Instant
 import com.example.lib4gz.common.utils.IdGenerator
@@ -28,7 +29,9 @@ data class User(
     @Column(name = "avatar_url")
     var avatarUrl: String? = null,
 
+    // Users read by a query (not by id) get their roles in one select per 100, not one each.
     @ElementCollection(targetClass = UserRole::class, fetch = FetchType.EAGER)
+    @BatchSize(size = 100)
     @CollectionTable(name = "user_global_roles", joinColumns = [JoinColumn(name = "user_id")])
     @Enumerated(EnumType.STRING)
     @Column(name = "role")

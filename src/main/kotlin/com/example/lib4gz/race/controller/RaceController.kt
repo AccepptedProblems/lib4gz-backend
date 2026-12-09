@@ -1,6 +1,7 @@
 package com.example.lib4gz.race.controller
 
 import com.example.lib4gz.common.config.common.PZRequestHeader
+import com.example.lib4gz.common.paging.CursorPage
 import com.example.lib4gz.race.model.payload.AddGameQuestionsRequest
 import com.example.lib4gz.race.model.payload.AnswerRequest
 import com.example.lib4gz.race.model.payload.AnswerResponse
@@ -8,6 +9,7 @@ import com.example.lib4gz.race.model.payload.ChangeGameQuestionRequest
 import com.example.lib4gz.race.model.payload.DrawRequest
 import com.example.lib4gz.race.model.payload.DrawResponse
 import com.example.lib4gz.race.model.payload.FinishRaceRequest
+import com.example.lib4gz.race.model.payload.GameQuestionCountsResponse
 import com.example.lib4gz.race.model.payload.LeaderboardResponse
 import com.example.lib4gz.race.model.payload.RaceLook
 import com.example.lib4gz.race.model.payload.RaceQuestionResponse
@@ -46,6 +48,29 @@ class RaceController(
         @RequestHeader(PZRequestHeader.USER_ID) userId: String
     ): Flux<RaceQuestionResponse> {
         return raceService.listQuestions(courseId, userId)
+    }
+
+    /**
+     * The same list a page at a time, in the same order. Chosen over the handler above whenever the
+     * request names `limit`, even empty or not a number (then 20). `moduleId` narrows it to one module.
+     */
+    @GetMapping("/courses/{courseId}/game-questions", params = ["limit"])
+    fun pageQuestions(
+        @PathVariable courseId: String,
+        @RequestParam(required = false) limit: String?,
+        @RequestParam(required = false) cursor: String?,
+        @RequestParam(required = false) moduleId: String?,
+        @RequestHeader(PZRequestHeader.USER_ID) userId: String
+    ): Mono<CursorPage<RaceQuestionResponse>> {
+        return raceService.pageQuestions(courseId, userId, limit, cursor, moduleId)
+    }
+
+    @GetMapping("/courses/{courseId}/game-questions/counts")
+    fun countQuestions(
+        @PathVariable courseId: String,
+        @RequestHeader(PZRequestHeader.USER_ID) userId: String
+    ): Mono<GameQuestionCountsResponse> {
+        return raceService.countQuestions(courseId, userId)
     }
 
     @PostMapping("/courses/{courseId}/game-questions")

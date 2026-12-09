@@ -1095,6 +1095,144 @@ class RaceDatabaseTest {
         assertEquals(before, f.rows())
     }
 
+    // ---- the bank a page at a time, and its counts ----
+
+    /**
+     * A second course of the fixture's owner, [paged], with 45 shown questions over three modules: six
+     * share each `order_index` and every other one shares a `created_at`, and ids do not follow insertion
+     * order. One hidden question sits among them. The fixture's own course gets more questions with the
+     * same places and times: none may show. [student] is an active learner of [paged] only.
+     */
+    private inner class PagedBank(val f: Fixture = Fixture()) {
+        val paged = "crs_p${f.tag}"
+        val student = "usr_l${f.tag}"
+        val modules = (0 until 3).map { "mod_p$it${f.tag}" }
+        val base = 1_700_000_000_000L
+        /** Every shown question of [paged], as (id, module), in the list's order. */
+        val expected: List<Pair<String, String>>
+        val hidden = "rqn_${f.tag}_hid"
+
+        init {
+            val now = System.currentTimeMillis()
+            f.addCourse(paged, "P${f.tag.take(7)}")
+            modules.forEachIndexed { i, m ->
+                jdbc.update("INSERT INTO modules (id, course_id, title, order_index, created_at, updated_at) VALUES (?, ?, 'M', ?, ?, ?)", m, paged, i, now, now)
+            }
+            jdbc.update(
+                "INSERT INTO users (id, username, name, email_verified, status, created_at, updated_at) VALUES (?, ?, ?, true, 'ACTIVE', ?, ?)",
+                student, student, student, now, now
+            )
+            jdbc.update(
+                "INSERT INTO enrollments (id, course_id, user_id, role, status, joined_at, created_at, updated_at) VALUES (?, ?, ?, 'LEARNER', 'ACTIVE', ?, ?, ?)",
+                "enr_l${f.tag}", paged, student, now, now, now
+            )
+            data class Row(val id: String, val module: String, val order: Int, val created: Long)
+            val rows = (0 until 45).map { i ->
+                Row("rqn_${f.tag}_%02d".format((i * 17) % 45), modules[i % 3], i / 6, base + i % 2)
+            }
+            rows.forEach { insert(it.id, paged, it.module, it.order, it.created, null) }
+            insert(hidden, paged, modules[0], 0, base, base + 5)
+            repeat(4) { insert("rqn_${f.tag}_x$it", f.course, f.module, it, base, null) }
+            expected = rows.sortedWith(compareBy<Row>({ it.order }, { it.created }, { it.id })).map { it.id to it.module }
+        }
+
+        fun insert(id: String, course: String, module: String, order: Int, created: Long, deletedAt: Long?) {
+            jdbc.update(
+                "INSERT INTO race_questions (id, course_id, module_id, content, options, correct_index, order_index, created_at, updated_at, deleted_at) " +
+                    "VALUES (?, ?, ?, 'Q', CAST(? AS jsonb), 1, ?, ?, ?, ?)",
+                id, course, module, """[{"text":"a"},{"text":"b"},{"text":"c"}]""", order, created, created, deletedAt
+            )
+        }
+
+        fun page(limit: Int, cursor: String? = null, moduleId: String? = null, user: String = f.owner) =
+            raceService.pageQuestions(paged, user, limit.toString(), cursor, moduleId).block()!!
+
+        /** Every page of [moduleId] (null for the whole course) at [limit], each checked for its size. */
+        fun walk(limit: Int, moduleId: String? = null): List<RaceQuestionResponse> {
+            val seen = mutableListOf<RaceQuestionResponse>()
+            var cursor: String? = null
+            do {
+                val page = page(limit, cursor, moduleId)
+                assertTrue(page.items.size <= limit)
+                if (page.nextCursor != null) assertEquals(limit, page.items.size)
+                seen += page.items
+                cursor = page.nextCursor
+                assertTrue(seen.size <= 100, "the walk does not end")
+            } while (cursor != null)
+            return seen
+        }
+    }
+
+    @Test
+    fun `every page of the whole course at 20 and at 7 gives each shown question once, in the list's order`() {
+        val b = PagedBank()
+        val all = b.expected.map { it.first }
+        for (limit in listOf(20, 7)) {
+            val walked = b.walk(limit)
+            assertEquals(all, walked.map { it.id }, "at $limit")
+            assertTrue(walked.all { it.courseId == b.paged })
+        }
+        assertFalse(all.contains(b.hidden))
+        // The whole list has no id in its order, so its ties may come in any order: compare the rows held.
+        assertEquals(all.sorted(), b.f.bank(b.paged).map { it.id }.sorted(), "the page and the whole list hold the same rows")
+    }
+
+    @Test
+    fun `every page of one module at 7 gives that module's questions once, in order, and a blank module means the course`() {
+        val b = PagedBank()
+        val module = b.modules[0]
+        assertEquals(b.expected.filter { it.second == module }.map { it.first }, b.walk(7, module).map { it.id })
+        assertEquals(15, b.walk(7, module).size)
+        assertEquals(b.expected.take(7).map { it.first }, b.page(7, moduleId = "  ").items.map { it.id })
+    }
+
+    @Test
+    fun `a module of another course, or none at all, gives an empty page and no marker`() {
+        val b = PagedBank()
+        for (module in listOf(b.f.module, "mod_nope${b.f.tag}")) {
+            val page = b.page(20, moduleId = module)
+            assertTrue(page.items.isEmpty(), module)
+            assertNull(page.nextCursor)
+        }
+    }
+
+    @Test
+    fun `the counts equal the shown rows of each module and their total, and the hidden question is not counted`() {
+        val b = PagedBank()
+        val counts = raceService.countQuestions(b.paged, b.student).block()!!
+        assertEquals(45L, counts.total)
+        assertEquals(b.modules.sorted().map { it to 15L }, counts.modules.map { it.moduleId to it.count })
+        assertEquals(counts.total, counts.modules.sumOf { it.count })
+
+        val fixtureCounts = raceService.countQuestions(b.f.course, b.f.owner).block()!!
+        assertEquals(listOf(b.f.module to 7L), fixtureCounts.modules.map { it.moduleId to it.count })
+    }
+
+    @Test
+    fun `someone outside the course is refused the page and the counts`() {
+        val b = PagedBank()
+        assertThrows(UnauthorizedException::class.java) { b.page(20, user = b.f.stranger) }
+        assertThrows(UnauthorizedException::class.java) { raceService.countQuestions(b.paged, b.f.stranger).block() }
+    }
+
+    @Test
+    fun `a student's page carries no options and no key on any row, and the teacher's carries both`() {
+        val b = PagedBank()
+        val forStudent = b.page(100, user = b.student)
+        val forTeacher = b.page(100)
+
+        assertEquals(45, forStudent.items.size)
+        forStudent.items.forEach {
+            assertTrue(it.options.isEmpty(), it.id)
+            assertNull(it.correctIndex, it.id)
+        }
+        assertEquals(b.expected.map { it.first }, forStudent.items.map { it.id })
+        forTeacher.items.forEach {
+            assertEquals(listOf("a", "b", "c"), it.options)
+            assertEquals(1, it.correctIndex)
+        }
+    }
+
     @Test
     fun `the settings hold the seven starters of the game's catalogue`() {
         assertEquals(

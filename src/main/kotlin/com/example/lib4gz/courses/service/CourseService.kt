@@ -5,6 +5,7 @@ import com.example.lib4gz.auth.model.entity.UserRole
 import com.example.lib4gz.auth.repo.UserRepo
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
+import com.example.lib4gz.common.utils.ExpandTokens
 import com.example.lib4gz.courses.model.entity.Course
 import com.example.lib4gz.courses.model.entity.Enrollment
 import com.example.lib4gz.courses.model.entity.EnrollmentRole
@@ -38,7 +39,7 @@ interface CourseService {
 
     fun createCourse(userId: String, request: CreateCourseRequest): Mono<CourseResponse>
 
-    fun getCourseById(courseId: String, userId: String): Mono<CourseResponse>
+    fun getCourseById(courseId: String, userId: String, expand: ExpandTokens = ExpandTokens.EMPTY): Mono<CourseResponse>
 
     fun getCourseByCode(code: String, userId: String): Mono<CourseResponse>
 
@@ -113,7 +114,7 @@ class CourseServiceImpl(
         return enrollmentRepo.save(teacherEnrollment)
     }
 
-    override fun getCourseById(courseId: String, userId: String): Mono<CourseResponse> {
+    override fun getCourseById(courseId: String, userId: String, expand: ExpandTokens): Mono<CourseResponse> {
         return Mono.fromCallable {
             val course = courseRepo.findById(courseId).orElseThrow {
                 ResourceNotFoundException("Course not found with id: $courseId")
@@ -123,7 +124,7 @@ class CourseServiceImpl(
                 throw UnauthorizedException("You do not have access to this course")
             }
 
-            buildCourseResponse(course, userId)
+            buildCourseResponse(course, userId, expand)
         }.subscribeOn(Schedulers.boundedElastic())
     }
 
@@ -224,14 +225,35 @@ class CourseServiceImpl(
     /**
      * Builds a single-course response with the caller's enrollment denormalized.
      */
-    private fun buildCourseResponse(course: Course, userId: String): CourseResponse {
+    private fun buildCourseResponse(
+        course: Course,
+        userId: String,
+        expand: ExpandTokens = ExpandTokens.EMPTY
+    ): CourseResponse {
         val moduleCount = moduleRepo.countByCourse_Id(course.id).toInt()
         val enrollmentCount = enrollmentRepo
             .countByCourse_IdAndStatus(course.id, EnrollmentStatus.ACTIVE).toInt()
-        val mySummary = enrollmentRepo.findByCourse_IdAndUser_Id(course.id, userId)
-            ?.let(enrollmentMapper::toSummary)
-        return CourseMapper.toResponse(course, moduleCount, enrollmentCount, mySummary)
+        val myEnrollment = enrollmentRepo.findByCourse_IdAndUser_Id(course.id, userId)
+        val pendingCount =
+            if (expand.has("pendingCount") && isTeacher(course, userId, myEnrollment)) {
+                enrollmentRepo.countByCourse_IdAndStatus(course.id, EnrollmentStatus.PENDING)
+            } else null
+        return CourseMapper.toResponse(
+            course = course,
+            moduleCount = moduleCount,
+            enrollmentCount = enrollmentCount,
+            myEnrollment = myEnrollment?.let(enrollmentMapper::toSummary),
+            pendingEnrollmentCount = pendingCount
+        )
     }
+
+    /**
+     * `EnrollmentService.isTeacherInCourse` decided from the caller's enrollment already read:
+     * the creator, or an ACTIVE enrollment with role TEACHER. Keep the two the same.
+     */
+    private fun isTeacher(course: Course, userId: String, myEnrollment: Enrollment?): Boolean =
+        course.createdBy.id == userId ||
+            (myEnrollment?.status == EnrollmentStatus.ACTIVE && myEnrollment.role == EnrollmentRole.TEACHER)
 
     /**
      * Batched list assembly. Issues exactly one enrollment query for the caller's

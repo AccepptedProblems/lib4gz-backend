@@ -1,6 +1,7 @@
 package com.example.lib4gz.courses.controller
 
 import com.example.lib4gz.common.config.common.PZRequestHeader
+import com.example.lib4gz.common.utils.ExpandTokens
 import com.example.lib4gz.courses.model.payload.CourseResponse
 import com.example.lib4gz.courses.model.payload.CreateCourseRequest
 import com.example.lib4gz.courses.model.payload.UpdateCourseRequest
@@ -38,12 +39,14 @@ class CourseController(
         return courseService.createCourse(userId, createRequest)
     }
 
+    /** `?expand=pendingCount` adds, for a teacher of the course, how many enrollments wait for approval. */
     @GetMapping("/{id}")
     fun getCourse(
         @PathVariable id: String,
+        @RequestParam(required = false) expand: String?,
         @RequestHeader(PZRequestHeader.USER_ID) userId: String
     ): Mono<CourseResponse> {
-        return courseService.getCourseById(id, userId)
+        return courseService.getCourseById(id, userId, ExpandTokens.parse(expand))
     }
 
     @GetMapping("/code/{code}")

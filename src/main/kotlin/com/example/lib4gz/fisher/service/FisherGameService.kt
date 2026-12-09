@@ -5,6 +5,10 @@ import com.example.lib4gz.auth.repo.UserRepo
 import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
+import com.example.lib4gz.common.paging.Cursor
+import com.example.lib4gz.common.paging.CursorPage
+import com.example.lib4gz.common.paging.PageLimit
+import com.example.lib4gz.common.paging.cursorPageOf
 import com.example.lib4gz.courses.repo.CourseRepo
 import com.example.lib4gz.courses.service.EnrollmentService
 import com.example.lib4gz.fisher.model.entity.FisherGame
@@ -15,6 +19,7 @@ import com.example.lib4gz.fisher.model.payload.FisherOpenRoomResponse
 import com.example.lib4gz.fisher.model.payload.FisherRankingResponse
 import com.example.lib4gz.fisher.model.payload.FisherRankingRow
 import com.example.lib4gz.fisher.model.payload.FisherRoomResponse
+import com.example.lib4gz.fisher.repo.FisherFinishedKey
 import com.example.lib4gz.fisher.repo.FisherGamePlayerRepo
 import com.example.lib4gz.fisher.repo.FisherGameRepo
 import com.example.lib4gz.fisher.repo.FisherQuestionRepo
@@ -39,6 +44,9 @@ interface FisherGameService {
     fun closeRoom(courseId: String, roomId: String, userId: String): Mono<Void>
 
     fun listFinished(courseId: String, userId: String): Flux<FisherFinishedGameResponse>
+
+    /** One page of the finished games, newest first. [limit] and [cursor] are the raw query text. */
+    fun pageFinished(courseId: String, userId: String, limit: String?, cursor: String?): Mono<CursorPage<FisherFinishedGameResponse>>
 
     fun ranking(courseId: String, roomId: String, userId: String): Mono<FisherRankingResponse>
 }
@@ -167,6 +175,31 @@ class FisherGameServiceImpl(
             games.map { FisherFinishedGameResponse(it.id, it.quizTitle, it.finishedAt ?: 0, it.endedEarly, counts[it.id] ?: 0) }
         }.flatMapMany { Flux.fromIterable(it) }
             .subscribeOn(Schedulers.boundedElastic())
+    }
+
+    override fun pageFinished(
+        courseId: String,
+        userId: String,
+        limit: String?,
+        cursor: String?
+    ): Mono<CursorPage<FisherFinishedGameResponse>> {
+        return Mono.fromCallable {
+            // Before any input is read: a non-teacher learns nothing from a bad cursor.
+            requireTeacher(courseId, userId, RANKINGS_FOR_TEACHERS)
+            val size = PageLimit.of(limit)
+            val after = Cursor.decode(cursor, 2)?.let { FisherFinishedKey(Cursor.long(it[0]), it[1]) }
+            settleCourse(courseId, clock.millis())
+            val games = fisherGameRepo.findFinishedPage(courseId, after, size + 1)
+            // Ranked players are counted for this page's games only, in one grouped query.
+            val shown = games.take(size)
+            val counts = if (shown.isEmpty()) emptyMap() else fisherGamePlayerRepo.countRanked(shown.map { it.id })
+                .associate { row -> row[0] as String to (row[1] as Number).toInt() }
+            // The page query keeps only games with a finish time.
+            fun finishedAt(g: FisherGame) = checkNotNull(g.finishedAt) { "finished game ${g.id} has no finish time" }
+            cursorPageOf(games, size, { Cursor.encode(finishedAt(it), it.id) }) {
+                FisherFinishedGameResponse(it.id, it.quizTitle, finishedAt(it), it.endedEarly, counts[it.id] ?: 0)
+            }
+        }.subscribeOn(Schedulers.boundedElastic())
     }
 
     override fun ranking(courseId: String, roomId: String, userId: String): Mono<FisherRankingResponse> {

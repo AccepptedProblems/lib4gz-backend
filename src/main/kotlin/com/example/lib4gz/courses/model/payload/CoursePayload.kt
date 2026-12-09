@@ -35,7 +35,10 @@ data class CourseResponse(
     val myEnrollment: EnrollmentSummary? = null,
     // The caller's progress in this course (null on created/public listings where
     // progress is meaningless — only populated for enrolled reads).
-    val progress: CourseProgress? = null
+    val progress: CourseProgress? = null,
+    // `?expand=pendingCount` on the course read, for a teacher of the course: how many
+    // enrollments wait for approval. Null for anyone else and without the token.
+    val pendingEnrollmentCount: Long? = null
 )
 
 /**

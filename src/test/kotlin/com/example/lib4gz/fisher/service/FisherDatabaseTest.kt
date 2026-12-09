@@ -215,6 +215,100 @@ class FisherDatabaseTest {
         assertEquals(listOf(busy, empty), list.map { it.id })
     }
 
+    private fun fisherGameRow(f: Fixture, id: String, courseId: String, quizId: String, state: String, finishedAt: Long?) {
+        jdbc.update(
+            "INSERT INTO fisher_games (id, course_id, quiz_id, quiz_title, host_id, host_plays, state, questions_done, opened_at, " +
+                "last_activity_at, finished_at, ended_early, server_counter) VALUES (?, ?, ?, 'Quiz', ?, false, ?, 0, ?, ?, ?, false, 0)",
+            id, courseId, quizId, f.owner, state, f.now, f.now, finishedAt
+        )
+    }
+
+    private fun quizRow(f: Fixture, id: String, courseId: String, updatedAt: Long, deletedAt: Long? = null) {
+        jdbc.update(
+            "INSERT INTO fisher_quizzes (id, course_id, author_id, title, created_at, updated_at, deleted_at) VALUES (?, ?, ?, 'Q', ?, ?, ?)",
+            id, courseId, f.owner, f.now, updatedAt, deletedAt
+        )
+    }
+
+    @Test
+    fun `the finished games page by page at size 6 and 4 give exactly the course's finished games, in order, no repeat, no skip`() {
+        val f = Fixture()
+        val quiz = f.quiz()
+        val otherQuiz = fisherQuizService.createQuiz(f.otherCourse, f.owner, FisherQuizTitleRequest("Other")).block()!!.id
+        // 15 finished games over 5 finish times, three of them sharing each; the ids never sort like the times.
+        val expected = (0 until 15).map { i -> "fgm_${f.tag}_${"%02d".format((i * 7) % 15)}" to 1_000L + (i % 5) * 10 }
+        expected.forEach { (id, at) -> fisherGameRow(f, id, f.course, quiz, "FINISHED", at) }
+        // Never to appear: other states of the course, finished games of another course.
+        fisherGameRow(f, "fgm_${f.tag}_x1", f.course, quiz, "CLOSED", 1_020)
+        fisherGameRow(f, "fgm_${f.tag}_x2", f.course, quiz, "CLOSED", 1_020)
+        fisherGameRow(f, "fgm_${f.tag}_x3", f.course, quiz, "LOBBY", null)
+        for (i in 0 until 3) fisherGameRow(f, "fgm_${f.tag}_y$i", f.otherCourse, otherQuiz, "FINISHED", 1_020)
+        val order = expected.sortedWith(compareByDescending<Pair<String, Long>> { it.second }.thenByDescending { it.first }).map { it.first }
+
+        for (size in listOf(6, 4)) {
+            var cursor: String? = null
+            val seen = mutableListOf<String>()
+            do {
+                val page = fisherGameService.pageFinished(f.course, f.owner, size.toString(), cursor).block()!!
+                assertTrue(page.items.size <= size)
+                seen += page.items.map { g -> g.id }
+                cursor = page.nextCursor
+                if (cursor != null) assertEquals(size, page.items.size)
+            } while (cursor != null && seen.size < 100)
+            assertEquals(order, seen, "size $size")
+        }
+        // The old read still answers the same games (it breaks a tie in finish time any way it likes).
+        assertEquals(order.toSet(), fisherGameService.listFinished(f.course, f.owner).collectList().block()!!.map { it.id }.toSet())
+    }
+
+    @Test
+    fun `a finished game with no finish time never appears in the pages and never cuts the walk short`() {
+        val f = Fixture()
+        val quiz = f.quiz()
+        // Sorted DESC, a null time would come first: at size 1 it would be the whole first page.
+        fisherGameRow(f, "fgm_${f.tag}_null", f.course, quiz, "FINISHED", null)
+        val order = (0 until 5).map { i -> "fgm_${f.tag}_$i" to 2_000L - i * 10 }
+        order.forEach { (id, at) -> fisherGameRow(f, id, f.course, quiz, "FINISHED", at) }
+
+        for (size in listOf(1, 2, 20)) {
+            var cursor: String? = null
+            val seen = mutableListOf<String>()
+            do {
+                val page = fisherGameService.pageFinished(f.course, f.owner, size.toString(), cursor).block()!!
+                seen += page.items.map { g -> g.id }
+                cursor = page.nextCursor
+            } while (cursor != null && seen.size < 100)
+            assertEquals(order.map { it.first }, seen, "size $size")
+        }
+    }
+
+    @Test
+    fun `the quizzes page by page at size 6 and 4 give exactly the course's shown quizzes, in order, with each one's own count`() {
+        val f = Fixture()
+        val expected = (0 until 15).map { i -> "fqz_${f.tag}_${"%02d".format((i * 7) % 15)}" to 5_000L + (i % 5) * 10 }
+        expected.forEach { (id, at) -> quizRow(f, id, f.course, at) }
+        quizRow(f, "fqz_${f.tag}_gone", f.course, 5_020, deletedAt = f.now)
+        for (i in 0 until 3) quizRow(f, "fqz_${f.tag}_y$i", f.otherCourse, 5_020)
+        val busy = expected.first().first
+        f.seed(busy, 3)
+        val order = expected.sortedWith(compareByDescending<Pair<String, Long>> { it.second }.thenByDescending { it.first }).map { it.first }
+
+        for (size in listOf(6, 4)) {
+            var cursor: String? = null
+            val seen = mutableListOf<Pair<String, Int>>()
+            do {
+                val page = fisherQuizService.pageQuizzes(f.course, f.owner, size.toString(), cursor).block()!!
+                assertTrue(page.items.size <= size)
+                seen += page.items.map { it.id to it.questionCount }
+                cursor = page.nextCursor
+                if (cursor != null) assertEquals(size, page.items.size)
+            } while (cursor != null && seen.size < 100)
+            assertEquals(order, seen.map { it.first }, "size $size")
+            assertEquals(listOf(busy to 3), seen.filter { it.second != 0 }, "size $size")
+        }
+        assertEquals(order.toSet(), fisherQuizService.listQuizzes(f.course, f.owner).collectList().block()!!.map { it.id }.toSet())
+    }
+
     @Test
     fun `an add, a delete and an order keep the places 0 to n - 1 in the table`() {
         val f = Fixture()
