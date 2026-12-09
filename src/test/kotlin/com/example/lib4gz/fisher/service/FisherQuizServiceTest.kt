@@ -156,7 +156,7 @@ class FisherQuizServiceTest {
 
     /** Every call of the service, as [user]. */
     private fun everyCall(user: String): List<Pair<String, () -> Any?>> = listOf(
-        "list" to { service.listQuizzes(course, user).collectList().block() },
+        "list" to { service.pageQuizzes(course, user, null, null).block() },
         "read" to { service.getQuiz(course, "fqz_1", user).block() },
         "create" to { service.createQuiz(course, user, FisherQuizTitleRequest("T")).block() },
         "rename" to { service.renameQuiz(course, "fqz_1", user, FisherQuizTitleRequest("T")).block() },
@@ -182,7 +182,7 @@ class FisherQuizServiceTest {
     fun `a student's read of a quiz and its keys is refused, and so is the list`() {
         questions(stored("fqn_1", 0))
         assertThrows(UnauthorizedException::class.java) { service.getQuiz(course, "fqz_1", student).block() }
-        assertThrows(UnauthorizedException::class.java) { service.listQuizzes(course, student).collectList().block() }
+        assertThrows(UnauthorizedException::class.java) { service.pageQuizzes(course, student, null, null).block() }
         verifyNoInteractions(fisherQuizRepo, fisherQuestionRepo)
     }
 
@@ -198,7 +198,7 @@ class FisherQuizServiceTest {
     fun `an unknown course is a 404 on every call`() {
         `when`(courseRepo.existsById("crs_gone")).thenReturn(false)
         val calls = listOf<() -> Any?>(
-            { service.listQuizzes("crs_gone", teacher).collectList().block() },
+            { service.pageQuizzes("crs_gone", teacher, null, null).block() },
             { service.getQuiz("crs_gone", "fqz_1", teacher).block() },
             { service.addQuestion("crs_gone", "fqz_1", teacher, choice()).block() }
         )
@@ -250,15 +250,6 @@ class FisherQuizServiceTest {
         assertEquals("fill", read.questions[1].kind)
         assertEquals(listOf("x"), read.questions[1].accepted)
         assertNull(read.questions[1].correctIndex)
-    }
-
-    @Test
-    fun `the list counts each quiz's questions, latest change first`() {
-        val older = FisherQuiz(id = "fqz_0", courseId = course, authorId = teacher, title = "Old", updatedAt = 0)
-        `when`(fisherQuizRepo.findByCourseIdOrderByUpdatedAtDesc(course)).thenReturn(listOf(quiz, older))
-        `when`(fisherQuestionRepo.countPerQuiz(course)).thenReturn(listOf(arrayOf<Any>("fqz_1", 3L)))
-        val list = service.listQuizzes(course, teacher).collectList().block()!!
-        assertEquals(listOf("fqz_1" to 3, "fqz_0" to 0), list.map { it.id to it.questionCount })
     }
 
     // ---- the list, a page at a time ----
@@ -323,7 +314,6 @@ class FisherQuizServiceTest {
         `when`(fisherQuestionRepo.countForQuizzes(listOf("fqz_c", "fqz_b"))).thenReturn(emptyList())
         service.pageQuizzes(course, teacher, "2", null).block()
         verify(fisherQuestionRepo).countForQuizzes(listOf("fqz_c", "fqz_b"))
-        verify(fisherQuestionRepo, never()).countPerQuiz(anyString())
 
         `when`(fisherQuizRepo.findPage(course, null, 21)).thenReturn(emptyList())
         service.pageQuizzes(course, teacher, null, null).block()

@@ -201,7 +201,7 @@ class FisherDatabaseTest {
     }
 
     @Test
-    fun `the list query counts each quiz's shown questions`() {
+    fun `the page query counts each quiz's shown questions`() {
         val f = Fixture()
         val busy = f.quiz("Busy")
         val empty = f.quiz("Empty")
@@ -209,7 +209,7 @@ class FisherDatabaseTest {
         val gone = f.add(busy)
         fisherQuizService.deleteQuestion(f.course, busy, gone.id, f.owner).block()
 
-        val list = fisherQuizService.listQuizzes(f.course, f.owner).collectList().block()!!
+        val list = fisherQuizService.pageQuizzes(f.course, f.owner, null, null).block()!!.items
         assertEquals(mapOf(busy to 2, empty to 0), list.associate { it.id to it.questionCount })
         // The question writes touched the busy quiz after the empty one was made.
         assertEquals(listOf(busy, empty), list.map { it.id })
@@ -257,8 +257,11 @@ class FisherDatabaseTest {
             } while (cursor != null && seen.size < 100)
             assertEquals(order, seen, "size $size")
         }
-        // The old read still answers the same games (it breaks a tie in finish time any way it likes).
-        assertEquals(order.toSet(), fisherGameService.listFinished(f.course, f.owner).collectList().block()!!.map { it.id }.toSet())
+        // The pages held every finished game the table holds for the course, no other.
+        val stored = jdbc.queryForList(
+            "SELECT id FROM fisher_games WHERE course_id = ? AND state = 'FINISHED' AND finished_at IS NOT NULL", String::class.java, f.course
+        )
+        assertEquals(order.toSet(), stored.toSet())
     }
 
     @Test
@@ -306,7 +309,11 @@ class FisherDatabaseTest {
             assertEquals(order, seen.map { it.first }, "size $size")
             assertEquals(listOf(busy to 3), seen.filter { it.second != 0 }, "size $size")
         }
-        assertEquals(order.toSet(), fisherQuizService.listQuizzes(f.course, f.owner).collectList().block()!!.map { it.id }.toSet())
+        // The pages held every shown quiz the table holds for the course, no other.
+        val stored = jdbc.queryForList(
+            "SELECT id FROM fisher_quizzes WHERE course_id = ? AND deleted_at IS NULL", String::class.java, f.course
+        )
+        assertEquals(order.toSet(), stored.toSet())
     }
 
     @Test
@@ -715,7 +722,7 @@ class FisherDatabaseTest {
         assertEquals(listOf("An", "u_$binh", "Chi"), ranking.ranking.map { it.name })
         assertEquals(4, fisherGamePlayerRepo.findByGameIdOrderBySlotAsc(live.gameId).size)
 
-        val finished = fisherGameService.listFinished(f.course, f.owner).collectList().block()!!
+        val finished = fisherGameService.pageFinished(f.course, f.owner, null, null).block()!!.items
         assertEquals(listOf(live.gameId to 3), finished.map { it.id to it.players })
 
         // The game's copy of the questions, with the quiz's own ids, in play order.

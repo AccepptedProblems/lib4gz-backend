@@ -175,9 +175,17 @@ class RaceDatabaseTest {
             "SELECT deleted_at FROM race_questions WHERE id = ?", Long::class.javaObjectType, questionId
         )
 
-        /** The bank of [courseId] as its teacher's list shows it. */
-        fun bank(courseId: String = course): List<RaceQuestionResponse> =
-            raceService.listQuestions(courseId, owner).collectList().block()!!
+        /** The bank of [courseId] as its teacher sees it: every page at 100, joined. */
+        fun bank(courseId: String = course): List<RaceQuestionResponse> {
+            val all = mutableListOf<RaceQuestionResponse>()
+            var cursor: String? = null
+            do {
+                val page = raceService.pageQuestions(courseId, owner, "100", cursor, null).block()!!
+                all += page.items
+                cursor = page.nextCursor
+            } while (cursor != null)
+            return all
+        }
 
         fun add(vararg contents: String, user: String = owner, courseId: String = course, moduleId: String = module) =
             raceService.addQuestions(
@@ -1173,8 +1181,11 @@ class RaceDatabaseTest {
             assertTrue(walked.all { it.courseId == b.paged })
         }
         assertFalse(all.contains(b.hidden))
-        // The whole list has no id in its order, so its ties may come in any order: compare the rows held.
-        assertEquals(all.sorted(), b.f.bank(b.paged).map { it.id }.sorted(), "the page and the whole list hold the same rows")
+        // What the pages hold is what the table holds as shown: compare with a direct read.
+        val stored = jdbc.queryForList(
+            "SELECT id FROM race_questions WHERE course_id = ? AND deleted_at IS NULL", String::class.java, b.paged
+        )
+        assertEquals(all.sorted(), stored.sorted(), "the pages and the table hold the same rows")
     }
 
     @Test

@@ -19,7 +19,6 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
-import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 
 /** A course's Tangerine Fisher rooms. The live connection is not here. */
@@ -47,19 +46,8 @@ class FisherGameController(
         return fisherGameService.openRoomOf(courseId, userId)
     }
 
+    /** Finished games a page at a time, newest first. A missing, empty or non-numeric `limit` gives a page of 20. */
     @GetMapping("/rooms/finished")
-    fun listFinished(
-        @PathVariable courseId: String,
-        @RequestHeader(PZRequestHeader.USER_ID) userId: String
-    ): Flux<FisherFinishedGameResponse> {
-        return fisherGameService.listFinished(courseId, userId)
-    }
-
-    /**
-     * The same list a page at a time, newest first. Chosen over the handler above whenever the
-     * request names `limit`, even empty or not a number (then 20).
-     */
-    @GetMapping("/rooms/finished", params = ["limit"])
     fun pageFinished(
         @PathVariable courseId: String,
         @RequestParam(required = false) limit: String?,

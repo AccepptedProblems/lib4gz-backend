@@ -11,9 +11,6 @@ import org.springframework.stereotype.Repository
 @Repository
 interface FisherQuizRepo : JpaRepository<FisherQuiz, String>, FisherQuizPageRepo {
 
-    /** A course's shown quizzes, latest change first. */
-    fun findByCourseIdOrderByUpdatedAtDesc(courseId: String): List<FisherQuiz>
-
     /** One shown quiz of the course, for a read. Takes no lock. */
     fun findByIdAndCourseId(id: String, courseId: String): FisherQuiz?
 

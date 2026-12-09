@@ -42,19 +42,11 @@ class RaceController(
 
     // The course's bank, for every game.
 
-    @GetMapping("/courses/{courseId}/game-questions")
-    fun listQuestions(
-        @PathVariable courseId: String,
-        @RequestHeader(PZRequestHeader.USER_ID) userId: String
-    ): Flux<RaceQuestionResponse> {
-        return raceService.listQuestions(courseId, userId)
-    }
-
     /**
-     * The same list a page at a time, in the same order. Chosen over the handler above whenever the
-     * request names `limit`, even empty or not a number (then 20). `moduleId` narrows it to one module.
+     * The bank a page at a time. A missing, empty or non-numeric `limit` gives a page of 20.
+     * `moduleId` narrows it to one module.
      */
-    @GetMapping("/courses/{courseId}/game-questions", params = ["limit"])
+    @GetMapping("/courses/{courseId}/game-questions")
     fun pageQuestions(
         @PathVariable courseId: String,
         @RequestParam(required = false) limit: String?,

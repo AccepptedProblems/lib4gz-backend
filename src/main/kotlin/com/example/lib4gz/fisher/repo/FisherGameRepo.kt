@@ -18,9 +18,6 @@ interface FisherGameRepo : JpaRepository<FisherGame, String>, FisherGamePageRepo
 
     fun findByIdAndCourseId(id: String, courseId: String): FisherGame?
 
-    /** A course's newest finished games. */
-    fun findTop20ByCourseIdAndStateOrderByFinishedAtDesc(courseId: String, state: FisherGameState): List<FisherGame>
-
     // Locking reads: the row is locked until the transaction ends and read as it is after any write
     // this waited on. A row whose state left [states] while this waited is not returned.
 

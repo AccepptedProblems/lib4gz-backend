@@ -9,7 +9,7 @@ data class RaceQuestionKey(val orderIndex: Int, val createdAt: Long, val id: Str
 interface RaceQuestionPageRepo {
 
     /**
-     * A course's shown questions by (orderIndex, createdAt, id) ascending, the order of the whole list.
+     * A course's shown questions by (orderIndex, createdAt, id) ascending.
      * [moduleId] null means every module of the course. [after] null means the first page.
      */
     fun findCoursePage(courseId: String, moduleId: String?, after: RaceQuestionKey?, max: Int): List<RaceQuestion>
@@ -19,7 +19,7 @@ interface RaceQuestionPageRepo {
 class RaceQuestionPageRepoImpl(private val em: EntityManager) : RaceQuestionPageRepo {
 
     override fun findCoursePage(courseId: String, moduleId: String?, after: RaceQuestionKey?, max: Int): List<RaceQuestion> {
-        // The entity's @Where adds `deleted_at IS NULL`, as it does for the whole list.
+        // The entity's @Where adds `deleted_at IS NULL`.
         val jpql = StringBuilder("SELECT q FROM RaceQuestion q WHERE q.courseId = :courseId")
         if (moduleId != null) jpql.append(" AND q.moduleId = :moduleId")
         if (after != null) {

@@ -12,8 +12,6 @@ import org.springframework.stereotype.Repository
 @Repository
 interface RaceQuestionRepo : JpaRepository<RaceQuestion, String>, RaceQuestionPageRepo {
 
-    fun findByCourseIdOrderByOrderIndexAscCreatedAtAsc(courseId: String): List<RaceQuestion>
-
     fun findByCourseId(courseId: String): List<RaceQuestion>
 
     fun findByCourseIdAndModuleId(courseId: String, moduleId: String): List<RaceQuestion>

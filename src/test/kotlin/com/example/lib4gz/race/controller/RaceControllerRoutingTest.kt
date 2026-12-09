@@ -18,12 +18,11 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
-import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 
 /**
- * One path, two handlers: a request that names `limit` gets a page, any other the whole list. The
- * literal `counts` below it reaches the counts handler, whatever the query.
+ * One handler: a request with any `limit`, or none, gets a page. The literal `counts` below it
+ * reaches the counts handler, whatever the query.
  */
 class RaceControllerRoutingTest {
 
@@ -32,7 +31,6 @@ class RaceControllerRoutingTest {
 
     private fun stub() {
         reset(service)
-        `when`(service.listQuestions(anyValue(), anyValue())).thenReturn(Flux.empty())
         `when`(service.pageQuestions(anyValue(), anyValue(), anyValue(), anyValue(), anyValue()))
             .thenReturn(Mono.just(CursorPage(emptyList<RaceQuestionResponse>(), null)))
         `when`(service.countQuestions(anyValue(), anyValue()))
@@ -43,39 +41,24 @@ class RaceControllerRoutingTest {
         mvc.perform(get("/v1/courses/crs_1/game-questions$path").header(PZRequestHeader.USER_ID, "usr_1")).andReturn()
     ))
 
-    private fun verifyNoPageOrCounts() {
-        verify(service, never()).pageQuestions(anyValue(), anyValue(), anyValue(), anyValue(), anyValue())
-        verify(service, never()).countQuestions(anyValue(), anyValue())
-    }
-
     @Test
-    fun `without limit the old handler answers the bare array, whatever else is sent`() {
-        for (query in listOf("", "?moduleId=mod_1", "?cursor=abc")) {
+    fun `any limit, none, empty or not a number, gets a page with the raw text passed on`() {
+        for ((query, raw) in listOf("" to null, "?limit=" to "", "?limit=abc" to "abc", "?limit=20" to "20")) {
             stub()
-            call(query).andExpect(status().isOk).andExpect(jsonPath("$").isArray)
-            verify(service).listQuestions("crs_1", "usr_1")
-            verifyNoPageOrCounts()
-        }
-    }
-
-    @Test
-    fun `any limit, even empty or not a number, gets a page with the raw text passed on`() {
-        for ((query, raw) in listOf("?limit=20" to "20", "?limit=" to "", "?limit=abc" to "abc")) {
-            stub()
-            call("$query&moduleId=mod_1&cursor=c1")
+            call(query)
                 .andExpect(status().isOk)
                 .andExpect(jsonPath("$.items").isArray)
-            verify(service).pageQuestions("crs_1", "usr_1", raw, "c1", "mod_1")
-            verify(service, never()).listQuestions(anyValue(), anyValue())
+                .andExpect(jsonPath("$.nextCursor").isEmpty)
+            verify(service).pageQuestions("crs_1", "usr_1", raw, null, null)
             verify(service, never()).countQuestions(anyValue(), anyValue())
         }
         stub()
-        call("?limit=5").andExpect(status().isOk)
-        verify(service).pageQuestions("crs_1", "usr_1", "5", null, null)
+        call("?limit=5&moduleId=mod_1&cursor=c1").andExpect(status().isOk)
+        verify(service).pageQuestions("crs_1", "usr_1", "5", "c1", "mod_1")
     }
 
     @Test
-    fun `counts reaches the counts handler, with or without a limit, and never the list or the page`() {
+    fun `counts reaches the counts handler, with or without a limit, and never the page`() {
         for (query in listOf("", "?limit=20")) {
             stub()
             call("/counts$query")
@@ -84,7 +67,6 @@ class RaceControllerRoutingTest {
                 .andExpect(jsonPath("$.modules[0].moduleId").value("mod_1"))
                 .andExpect(jsonPath("$.modules[0].count").value(3))
             verify(service).countQuestions("crs_1", "usr_1")
-            verify(service, never()).listQuestions(anyValue(), anyValue())
             verify(service, never()).pageQuestions(anyValue(), anyValue(), anyValue(), anyValue(), anyValue())
         }
     }

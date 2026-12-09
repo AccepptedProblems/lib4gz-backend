@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyString
 import org.mockito.Mockito.mock
-import org.mockito.Mockito.never
 import org.mockito.Mockito.reset
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
@@ -17,10 +16,9 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
-import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 
-/** One path, two handlers: a request that names `limit` gets a page, any other the whole list. */
+/** One handler: a request with any `limit`, or none, gets a page. */
 class EnrollmentControllerRoutingTest {
 
     private val service = mock(EnrollmentService::class.java)
@@ -28,7 +26,6 @@ class EnrollmentControllerRoutingTest {
 
     private fun stub() {
         reset(service)
-        `when`(service.listCourseEnrollments(anyString(), anyString())).thenReturn(Flux.empty())
         `when`(service.pageCourseEnrollments(anyString(), anyString(), any(), any(), any(), any()))
             .thenReturn(Mono.just(CursorPage(emptyList<EnrollmentResponse>(), null)))
     }
@@ -38,24 +35,21 @@ class EnrollmentControllerRoutingTest {
     ))
 
     @Test
-    fun `without limit the old handler answers the bare array, whatever else is sent`() {
-        for (query in listOf("", "?status=pending", "?cursor=abc&q=ann")) {
+    fun `any limit, none, empty or not a number, gets a page with the raw text passed on`() {
+        for ((query, raw) in listOf("" to null, "?limit=" to "", "?limit=abc" to "abc", "?limit=20" to "20")) {
             stub()
-            call(query).andExpect(status().isOk).andExpect(jsonPath("$").isArray)
-            verify(service).listCourseEnrollments("crs_1", "usr_t")
-            verify(service, never()).pageCourseEnrollments(anyString(), anyString(), any(), any(), any(), any())
+            call(query)
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.items").isArray)
+                .andExpect(jsonPath("$.nextCursor").isEmpty)
+            verify(service).pageCourseEnrollments("crs_1", "usr_t", raw, null, null, null)
         }
     }
 
     @Test
-    fun `any limit, even empty or not a number, gets a page with the raw text passed on`() {
-        for ((query, raw) in listOf("?limit=" to "", "?limit=abc" to "abc", "?limit=5" to "5")) {
-            stub()
-            call("$query&status=pending,active&q=ann&cursor=c1")
-                .andExpect(status().isOk)
-                .andExpect(jsonPath("$.items").isArray)
-            verify(service).pageCourseEnrollments("crs_1", "usr_t", raw, "c1", "pending,active", "ann")
-            verify(service, never()).listCourseEnrollments(anyString(), anyString())
-        }
+    fun `the other query parameters reach the page whole`() {
+        stub()
+        call("?limit=5&status=pending,active&q=ann&cursor=c1").andExpect(status().isOk)
+        verify(service).pageCourseEnrollments("crs_1", "usr_t", "5", "c1", "pending,active", "ann")
     }
 }

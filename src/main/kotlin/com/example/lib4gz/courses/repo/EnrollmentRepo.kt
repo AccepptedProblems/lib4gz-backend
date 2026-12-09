@@ -9,8 +9,6 @@ import org.springframework.stereotype.Repository
 @Repository
 interface EnrollmentRepo : JpaRepository<Enrollment, String>, EnrollmentPageRepo {
 
-    fun findByCourse_Id(courseId: String): List<Enrollment>
-
     fun findByUser_Id(userId: String): List<Enrollment>
 
     fun findByCourse_IdAndUser_Id(courseId: String, userId: String): Enrollment?

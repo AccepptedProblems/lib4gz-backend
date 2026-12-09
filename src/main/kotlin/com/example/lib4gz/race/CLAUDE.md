@@ -147,17 +147,16 @@ items and the draw log), `service/LuckyDraw.kt` (the decision of a draw).
   A course-wide result and a module result are different scopes and never mix.
 - The bank bumps no freshness token; `common/freshness/` does not know these entities. Do not
   add them.
-- The bank's `GET .../game-questions` has two handlers on one path: a request naming `limit`
-  (even empty) gets a `CursorPage` from `pageQuestions`, any other the bare array of every
-  question. Both stay until the last release of the cursor-pagination plan. The page's order is
+- The bank's `GET .../game-questions` has one handler, `pageQuestions`, and always answers a
+  `CursorPage`: a missing, empty or non-numeric `limit` gives a page of 20. The page's order is
   `(orderIndex, createdAt, id)` ascending, the cursor carries those three values, and an optional
   `moduleId` narrows it inside the course; a module the course does not hold gives an empty page.
-- The page maps each row with the same `RaceMapper.toResponse(question, teacher)` call as the
-  whole list, so a key reaches a teacher of the course through the page too and no one else.
+- The page maps each row with `RaceMapper.toResponse(question, teacher)`, so a key reaches a
+  teacher of the course and no one else.
 - `GET .../game-questions/counts` answers the course's shown questions in all and per module
   (absent at zero), with no text, options or key. It reads `RaceQuestionRepo.countByModule`, one
-  grouped query under the entity's `@Where`, so its numbers match the list and the page.
-- The list, the page and the counts share one read check, `requireBankReader`: the course exists
+  grouped query under the entity's `@Where`, so its numbers match the pages.
+- The page and the counts share one read check, `requireBankReader`: the course exists
   (404), then a teacher or an enrolled person (403), before any input is parsed or row read.
 - The leaderboard reads each racer's look from `race_garages` for that course, in one query
   per page. Nothing in the application reads or writes `users.race_appearance`.

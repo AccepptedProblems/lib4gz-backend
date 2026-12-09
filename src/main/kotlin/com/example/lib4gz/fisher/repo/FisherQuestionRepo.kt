@@ -16,10 +16,6 @@ interface FisherQuestionRepo : JpaRepository<FisherQuestion, String> {
 
     fun countByQuizId(quizId: String): Long
 
-    /** `[quizId, count]` for every quiz of the course with at least one shown question. */
-    @Query("SELECT q.quizId, COUNT(q) FROM FisherQuestion q WHERE q.courseId = :courseId GROUP BY q.quizId")
-    fun countPerQuiz(courseId: String): List<Array<Any>>
-
     /** `[quizId, count]` for each of [quizIds] with at least one shown question. */
     @Query("SELECT q.quizId, COUNT(q) FROM FisherQuestion q WHERE q.quizId IN :quizIds GROUP BY q.quizId")
     fun countForQuizzes(quizIds: Collection<String>): List<Array<Any>>

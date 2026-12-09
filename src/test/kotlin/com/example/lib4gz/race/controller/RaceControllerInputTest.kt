@@ -1,6 +1,7 @@
 package com.example.lib4gz.race.controller
 
 import com.example.lib4gz.common.config.common.PZRequestHeader
+import com.example.lib4gz.common.paging.CursorPage
 import com.example.lib4gz.common.config.error.GlobalExceptionHandler
 import com.example.lib4gz.auth.service.anyValue
 import com.example.lib4gz.race.model.payload.AddGameQuestionsRequest
@@ -174,7 +175,8 @@ class RaceControllerInputTest {
 
     @Test
     fun `the bank answers on game-questions`() {
-        `when`(raceService.listQuestions(anyValue(), anyValue())).thenReturn(Flux.empty())
+        `when`(raceService.pageQuestions(anyValue(), anyValue(), anyValue(), anyValue(), anyValue()))
+            .thenReturn(Mono.just(CursorPage(emptyList(), null)))
         `when`(raceService.addQuestions(anyValue(), anyValue(), anyValue())).thenReturn(Flux.empty())
         `when`(raceService.changeQuestion(anyValue(), anyValue(), anyValue(), anyValue())).thenReturn(Mono.empty())
         `when`(raceService.deleteQuestion(anyValue(), anyValue(), anyValue())).thenReturn(Mono.empty())
@@ -189,7 +191,7 @@ class RaceControllerInputTest {
         mvc.perform(delete("/v1/courses/crs_1/game-questions/rqn_1").header(PZRequestHeader.USER_ID, "usr_1"))
             .andExpect(request().asyncStarted())
 
-        verify(raceService).listQuestions("crs_1", "usr_1")
+        verify(raceService).pageQuestions("crs_1", "usr_1", null, null, null)
         verify(raceService).addQuestions("crs_1", "usr_1", AddGameQuestionsRequest("mod_1", listOf(GameQuestionDraft("Q?", listOf("a", "b"), 1))))
         verify(raceService).changeQuestion("crs_1", "rqn_1", "usr_1", ChangeGameQuestionRequest("mod_1", "Q?", listOf("a", "b"), 0))
         verify(raceService).deleteQuestion("crs_1", "rqn_1", "usr_1")

@@ -37,8 +37,6 @@ import java.util.Locale
 
 interface FisherQuizService {
 
-    fun listQuizzes(courseId: String, userId: String): Flux<FisherQuizSummary>
-
     /** One page of the quizzes, latest change first. [limit] and [cursor] are the raw query text. */
     fun pageQuizzes(courseId: String, userId: String, limit: String?, cursor: String?): Mono<CursorPage<FisherQuizSummary>>
 
@@ -178,17 +176,6 @@ class FisherQuizServiceImpl(
 ) : FisherQuizService {
 
     // Every call, reads included, is for a teacher of the course: every shape carries the keys.
-
-    override fun listQuizzes(courseId: String, userId: String): Flux<FisherQuizSummary> {
-        return Mono.fromCallable {
-            requireTeacher(courseId, userId)
-            val counts = fisherQuestionRepo.countPerQuiz(courseId)
-                .associate { row -> row[0] as String to (row[1] as Number).toInt() }
-            fisherQuizRepo.findByCourseIdOrderByUpdatedAtDesc(courseId)
-                .map { fisherMapper.toSummary(it, counts[it.id] ?: 0) }
-        }.flatMapMany { Flux.fromIterable(it) }
-            .subscribeOn(Schedulers.boundedElastic())
-    }
 
     override fun pageQuizzes(courseId: String, userId: String, limit: String?, cursor: String?): Mono<CursorPage<FisherQuizSummary>> {
         return Mono.fromCallable {

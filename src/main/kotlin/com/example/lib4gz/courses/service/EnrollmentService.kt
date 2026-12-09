@@ -20,7 +20,6 @@ import com.example.lib4gz.courses.repo.EnrollmentKey
 import com.example.lib4gz.courses.repo.EnrollmentRepo
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import reactor.core.scheduler.Schedulers
 import java.time.Instant
@@ -36,8 +35,6 @@ interface EnrollmentService {
     fun updateEnrollment(enrollmentId: String, userId: String, request: UpdateEnrollmentRequest): Mono<EnrollmentResponse>
 
     fun removeEnrollment(enrollmentId: String, userId: String): Mono<Void>
-
-    fun listCourseEnrollments(courseId: String, userId: String): Flux<EnrollmentResponse>
 
     /**
      * One page of a course's enrollments, newest first. Every argument is the raw query text:
@@ -177,23 +174,6 @@ class EnrollmentServiceImpl(
 
             enrollmentRepo.delete(enrollment)
         }.subscribeOn(Schedulers.boundedElastic()).then()
-    }
-
-    override fun listCourseEnrollments(courseId: String, userId: String): Flux<EnrollmentResponse> {
-        return Mono.fromCallable {
-            val course = courseRepo.findById(courseId).orElseThrow {
-                ResourceNotFoundException("Course not found with id: $courseId")
-            }
-
-            // Only teachers can list all enrollments
-            if (!isTeacherInCourse(courseId, userId)) {
-                throw UnauthorizedException("Only teachers can view all enrollments")
-            }
-
-            val enrollments = enrollmentRepo.findByCourse_Id(courseId)
-            enrollments.map { enrollmentMapper.toResponse(it, course.title) }
-        }.flatMapMany { Flux.fromIterable(it) }
-         .subscribeOn(Schedulers.boundedElastic())
     }
 
     override fun pageCourseEnrollments(

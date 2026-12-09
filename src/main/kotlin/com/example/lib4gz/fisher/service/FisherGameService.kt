@@ -29,7 +29,6 @@ import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.server.ResponseStatusException
-import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import reactor.core.scheduler.Schedulers
 import java.time.Clock
@@ -42,8 +41,6 @@ interface FisherGameService {
     fun openRoomOf(courseId: String, userId: String): Mono<FisherOpenRoomResponse>
 
     fun closeRoom(courseId: String, roomId: String, userId: String): Mono<Void>
-
-    fun listFinished(courseId: String, userId: String): Flux<FisherFinishedGameResponse>
 
     /** One page of the finished games, newest first. [limit] and [cursor] are the raw query text. */
     fun pageFinished(courseId: String, userId: String, limit: String?, cursor: String?): Mono<CursorPage<FisherFinishedGameResponse>>
@@ -163,18 +160,6 @@ class FisherGameServiceImpl(
             }
             Unit
         }.subscribeOn(Schedulers.boundedElastic()).then()
-    }
-
-    override fun listFinished(courseId: String, userId: String): Flux<FisherFinishedGameResponse> {
-        return Mono.fromCallable {
-            requireTeacher(courseId, userId, RANKINGS_FOR_TEACHERS)
-            settleCourse(courseId, clock.millis())
-            val games = fisherGameRepo.findTop20ByCourseIdAndStateOrderByFinishedAtDesc(courseId, FisherGameState.FINISHED)
-            val counts = if (games.isEmpty()) emptyMap() else fisherGamePlayerRepo.countRanked(games.map { it.id })
-                .associate { row -> row[0] as String to (row[1] as Number).toInt() }
-            games.map { FisherFinishedGameResponse(it.id, it.quizTitle, it.finishedAt ?: 0, it.endedEarly, counts[it.id] ?: 0) }
-        }.flatMapMany { Flux.fromIterable(it) }
-            .subscribeOn(Schedulers.boundedElastic())
     }
 
     override fun pageFinished(

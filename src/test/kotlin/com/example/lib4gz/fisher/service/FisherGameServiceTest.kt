@@ -429,7 +429,7 @@ class FisherGameServiceTest {
     fun `a student cannot read a ranking or the finished games`() {
         `when`(fisherGameRepo.findByIdAndCourseId("fgm_1", course)).thenReturn(finished())
         assertThrows(UnauthorizedException::class.java) { service.ranking(course, "fgm_1", student).block() }
-        assertThrows(UnauthorizedException::class.java) { service.listFinished(course, student).collectList().block() }
+        assertThrows(UnauthorizedException::class.java) { service.pageFinished(course, student, null, null).block() }
         verify(fisherGamePlayerRepo, never()).findByGameIdAndPlaceIsNotNullOrderByPlaceAsc(anyString())
     }
 
@@ -454,18 +454,6 @@ class FisherGameServiceTest {
 
         assertTrue(ranking.endedEarly)
         assertEquals(NOW - 5 * MINUTE, ranking.finishedAt)
-    }
-
-    @Test
-    fun `the finished list is the newest 20 with each game's title and the count of players who rank`() {
-        `when`(fisherGameRepo.findTop20ByCourseIdAndStateOrderByFinishedAtDesc(course, FisherGameState.FINISHED))
-            .thenReturn(listOf(finished("fgm_2"), finished("fgm_1")))
-        `when`(fisherGamePlayerRepo.countRanked(listOf("fgm_2", "fgm_1"))).thenReturn(listOf(arrayOf<Any>("fgm_2", 7L)))
-
-        val list = service.listFinished(course, host).collectList().block()!!
-
-        assertEquals(listOf("fgm_2" to 7, "fgm_1" to 0), list.map { it.id to it.players })
-        assertEquals("Sea creatures", list.first().quizTitle)
     }
 
     // ---- the finished list, a page at a time ----
@@ -507,6 +495,7 @@ class FisherGameServiceTest {
 
         assertEquals(listOf("fgm_c" to 0, "fgm_b" to 4), page.items.map { it.id to it.players })
         assertEquals(listOf("200", "fgm_b"), Cursor.decode(page.nextCursor, 2))
+        assertEquals("Sea creatures", page.items.first().quizTitle)
 
         `when`(fisherGameRepo.findFinishedPage(course, null, 4)).thenReturn(rows)
         val last = service.pageFinished(course, host, "3", null).block()!!

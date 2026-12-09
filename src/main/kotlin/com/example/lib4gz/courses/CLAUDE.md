@@ -43,9 +43,8 @@ Entry points: `service/EnrollmentService.kt` (who may do what), `service/Syllabu
 - No uniqueness rule on `order_index`. Lists order by position, then `createdAt`. A reorder
   takes every visible id of the parent, rejects any other list with a 400, and rewrites the
   positions as entity writes so freshness sees them.
-- `GET /v1/courses/{courseId}/enrollments` has two handlers until the last backend release
-  of the cursor pagination plan: a request that names `limit`, even empty or not a number
-  (then 20), gets one `CursorPage`; any other gets the whole list as a bare array.
+- `GET /v1/courses/{courseId}/enrollments` has one handler and always answers a `CursorPage`:
+  a missing, empty or non-numeric `limit` gives a page of 20.
 - The page is newest first by `(created_at DESC, id DESC)`, the order of the index `V16` adds.
   The teacher check runs before the cursor, `status` or `q` is read. `status` is a comma list
   of states, any case; an unknown one is a 400. `q` is trimmed, cut to 100 characters, and

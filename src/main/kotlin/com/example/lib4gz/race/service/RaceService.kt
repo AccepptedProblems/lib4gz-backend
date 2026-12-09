@@ -59,9 +59,7 @@ import java.util.Random
 
 interface RaceService {
 
-    fun listQuestions(courseId: String, userId: String): Flux<RaceQuestionResponse>
-
-    /** The bank a page at a time, in the list's order. [moduleId] blank or null means the whole course. */
+    /** The bank a page at a time, by (orderIndex, createdAt, id). [moduleId] blank or null means the whole course. */
     fun pageQuestions(courseId: String, userId: String, limit: String?, cursor: String?, moduleId: String?): Mono<CursorPage<RaceQuestionResponse>>
 
     /** How many shown questions the course holds, in all and per module. */
@@ -157,15 +155,6 @@ class RaceServiceImpl(
     // with it to find where the teacher typed the right answer.
     private val random = SecureRandom()
 
-    override fun listQuestions(courseId: String, userId: String): Flux<RaceQuestionResponse> {
-        return Mono.fromCallable {
-            val teacher = requireBankReader(courseId, userId)
-            raceQuestionRepo.findByCourseIdOrderByOrderIndexAscCreatedAtAsc(courseId)
-                .map { raceMapper.toResponse(it, teacher) }
-        }.flatMapMany { Flux.fromIterable(it) }
-            .subscribeOn(Schedulers.boundedElastic())
-    }
-
     override fun pageQuestions(
         courseId: String,
         userId: String,
@@ -195,7 +184,7 @@ class RaceServiceImpl(
     }
 
     /**
-     * The bank's read check, the same for the list, the page and the counts: the course exists, then
+     * The bank's read check, the same for the page and the counts: the course exists, then
      * the caller teaches it or is enrolled in it. True for a teacher, who alone gets options and keys.
      */
     private fun requireBankReader(courseId: String, userId: String): Boolean {

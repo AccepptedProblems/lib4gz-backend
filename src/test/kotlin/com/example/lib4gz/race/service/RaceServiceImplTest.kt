@@ -153,7 +153,7 @@ class RaceServiceImplTest {
         assertNull(board.mine)
     }
 
-    // ---- the question list ----
+    // ---- the question page ----
 
     private fun bankQuestion(id: String, options: List<String> = listOf("Paris", "Rome"), correctIndex: Int = 0) = RaceQuestion(
         id = id, courseId = "crs_1", moduleId = "mod_a", content = "Q $id",
@@ -162,22 +162,17 @@ class RaceServiceImplTest {
 
     @Test
     fun `a student's question list carries no options and no key, and a teacher's carries both`() {
-        `when`(raceQuestionRepo.findByCourseIdOrderByOrderIndexAscCreatedAtAsc("crs_1"))
+        `when`(raceQuestionRepo.findCoursePage("crs_1", null, null, 21))
             .thenReturn(listOf(bankQuestion("rqn_1", correctIndex = 1)))
 
-        val forStudent = service.listQuestions("crs_1", "usr_student").collectList().block()!!.single()
-        val forTeacher = service.listQuestions("crs_1", "usr_teacher").collectList().block()!!.single()
+        val forStudent = page("usr_student").items.single()
+        val forTeacher = page("usr_teacher").items.single()
 
         assertTrue(forStudent.options.isEmpty())
         assertNull(forStudent.correctIndex)
         assertEquals("mod_a", forStudent.moduleId)
         assertEquals(listOf("Paris", "Rome"), forTeacher.options)
         assertEquals(1, forTeacher.correctIndex)
-    }
-
-    @Test
-    fun `the question list is refused to someone not enrolled`() {
-        assertThrows(UnauthorizedException::class.java) { service.listQuestions("crs_1", "usr_stranger").collectList().block() }
     }
 
     // ---- the bank a page at a time, and its counts ----
@@ -191,7 +186,6 @@ class RaceServiceImplTest {
     private fun assertBankNotRead() {
         verify(raceQuestionRepo, never()).findCoursePage(anyValue(), anyValue(), anyValue(), ArgumentMatchers.anyInt())
         verify(raceQuestionRepo, never()).countByModule(anyValue())
-        verify(raceQuestionRepo, never()).findByCourseIdOrderByOrderIndexAscCreatedAtAsc(anyValue())
     }
 
     @Test
@@ -607,10 +601,9 @@ class RaceServiceImplTest {
         `when`(enrollmentService.isTeacherInCourse("crs_2", "usr_teacher")).thenReturn(true)
         `when`(enrollmentService.isEnrolledInCourse("crs_2", "usr_teacher")).thenReturn(true)
         `when`(moduleRepo.findByCourse_Id("crs_2")).thenReturn(listOf(Module(id = "mod_b", course = course, title = "B", orderIndex = 0)))
-        `when`(raceQuestionRepo.findByCourseIdOrderByOrderIndexAscCreatedAtAsc("crs_1")).thenReturn(listOf(bankQuestion("rqn_a")))
         val question = stored("rqn_a")
 
-        val listedInB = service.listQuestions("crs_2", "usr_teacher").collectList().block()!!
+        val listedInB = page(courseId = "crs_2").items
         val onChange = assertThrows(ResourceNotFoundException::class.java) { change("rqn_a", moduleId = "mod_b", courseId = "crs_2") }
         val onDelete = assertThrows(ResourceNotFoundException::class.java) { delete("rqn_a", courseId = "crs_2") }
 

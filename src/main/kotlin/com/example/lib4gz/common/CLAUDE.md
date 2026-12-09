@@ -35,7 +35,8 @@ have their own `CLAUDE.md`.
 - A list endpoint that pages answers `CursorPage` (`paging/`), reads its size with
   `PageLimit.of` on the raw query text, reads one row more than the limit to know whether a
   next page exists, and builds its cursor with `Cursor` from the sort values of the last row.
-  No sentinel value stands for the first page: a null cursor does.
+  No sentinel value stands for the first page: a null cursor does. A call without `limit` gets a
+  page of 20.
 - `ExpandTokens` ignores unknown tokens and case. Add a token rather than an endpoint.
 - Controllers return `Mono` or `Flux` on a servlet stack. Blocking JPA work goes in
   `Mono.fromCallable { }.subscribeOn(Schedulers.boundedElastic())`.
