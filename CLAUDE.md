@@ -3,7 +3,8 @@
 The server for Lib4GZ, a learning platform for small teaching groups. Kotlin, Spring Boot
 3.5, Java 21, Gradle, Postgres on Supabase, deployed to Google Cloud Run.
 
-What the product does: `../docs/README.md`. Contract with the frontend: `../CLAUDE.md`.
+What the product does: `../docs/README.md`. Contract with the frontend: `../CLAUDE.md`, and
+each game's in `../contracts/`.
 
 ## Run
 

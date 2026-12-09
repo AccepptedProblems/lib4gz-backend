@@ -50,5 +50,5 @@ gcloud run deploy "$SERVICE_NAME" \
   --timeout 3600 \
   --project="$PROJECT_ID"
 
-echo "==> Deployment complete! The live address (deploy.sh's FISHER_LIVE_URL must be this, as wss://):"
+echo "==> Deployment complete! The service's address (deploy.sh's FISHER_LIVE_URL names the same service by its project-number address, as wss://):"
 gcloud run services describe "$SERVICE_NAME" --region="$REGION" --project="$PROJECT_ID" --format='value(status.url)'

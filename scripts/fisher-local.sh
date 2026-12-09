@@ -1,7 +1,7 @@
 #!/bin/bash
 # ============================================================
 # Tangerine Fisher on this machine: the main and the live process from the built jar, on the throwaway
-# Postgres of the plan's Local run row, never on the real database.
+# Postgres (the fisher-pg container), never on the real database.
 #
 #   scripts/fisher-local.sh --db <name> [--main-port 18080] [--live-port 18081] [--logs <dir>]
 #                           [--java-opts "<flags>"] [--live-env NAME=VALUE ...]
@@ -27,8 +27,8 @@
 # SERVER_TOMCAT_THREADS_MAX and MALLOC_ARENA_MAX (numbers), and LOGGING_LEVEL_COM_EXAMPLE_LIB4GZ_FISHER_LIVE and
 # LOGGING_LEVEL_COM_ZAXXER_HIKARI (a level name). Everything else is refused.
 #
-# Ports 8080 and 8081 are refused unless --allow-8080 is given: it is for the later browser play of the plan's
-# step 17, where the web app's local build talks to :8080 and the live server on :8081. Load runs never need it.
+# Ports 8080 and 8081 are refused unless --allow-8080 is given: it is for browser play,
+# where the web app's local build talks to :8080 and the live server on :8081. Load runs never need it.
 #
 # --container runs the live process as a container of <image> held to --cpus and --memory (swap off), as Cloud
 # Run holds the live service; the main process stays a process of this machine. The container is removed at the
@@ -45,8 +45,9 @@ set -f   # no glob expansion of anything given on the command line
 unset DOCKER_HOST DOCKER_CONTEXT
 
 # The live service's JVM flags, sized for the 1 GiB the owner chose for it: the value the live process is given in
-# a local run as JAVA_TOOL_OPTIONS. The release step (the plan's step 18) will give the live service the same
-# environment variable; they are never part of the image: the same image runs the main service on the JVM's defaults.
+# a local run as JAVA_TOOL_OPTIONS. The live service gets the same environment variable from
+# deploy/deploy-live.sh, whose LIVE_JAVA_TOOL_OPTIONS must equal this one; they are never part of the image: the same
+# image runs the main service on the JVM's defaults.
 LIVE_JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=37.5 -XX:+UseG1GC -XX:MaxGCPauseMillis=50"
 
 usage() { sed -n '2,/^# =====/p' "$0" | sed 's/^# \{0,1\}//; /^=====/d'; }
@@ -188,7 +189,7 @@ LIVE_SETTINGS=(
   "${LIVE_ENV[@]+"${LIVE_ENV[@]}"}"
 )
 # A process of this machine is held to its service's size by flags (the main service runs at 512 MiB on Cloud Run;
-# the live service is to get 1 GiB, the owner's choice that step 18 applies; one CPU each); a container reads its
+# the live service has 1 GiB, the owner's choice, set by deploy/deploy-live.sh; one CPU each); a container reads its
 # limits from its cgroup. Neither caps the CPU of a process.
 MAIN_JVM=(-XX:MaxRAM=512m -XX:ActiveProcessorCount=1)
 LIVE_JVM=(-XX:MaxRAM=1g -XX:ActiveProcessorCount=1)

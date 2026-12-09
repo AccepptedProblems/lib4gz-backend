@@ -6,8 +6,11 @@ player of a room (`fisher_game_players`). Quizzes and rooms are served over REST
 (`FisherQuizService`, `FisherGameService`); `FisherGameStore` holds the saves a live server
 makes, called by the rooms of `live/` through `LiveBackend`. `engine/` holds a room's rules as
 pure functions; its own `CLAUDE.md` has its rules. `application.fisher` binds to `FisherProperties`, whose `rules` is
-the one place the engine's numbers are made, the plan's Slots formula and swim bounds
+the one place the engine's numbers are made, the slot formula and the swim bounds
 included.
+
+Kept in both repositories: `../contracts/tangerine-fisher.md`, a path from this repository's
+root. Read it before changing a number, an id, a limit, a message or the slug here.
 
 ## Rules
 
@@ -32,7 +35,7 @@ included.
   keeps no link to the bank row.
 - Options count as the same after trimming, case kept, as the bank's do. Text, options and
   accepted answers are stored trimmed. A draft's fields of the other kind are stored empty.
-- The Text limits and counts sit as constants at the top of `service/FisherQuizService.kt`.
+- The quiz and question limits and counts sit as constants at the top of `service/FisherQuizService.kt`.
   The web app's quiz pages copy them.
 - `refuseWhileGameUnfinished` in that service is the one check that blocks a quiz delete.
 - A write to a quiz's questions sets the quiz's `updatedAt`, which orders the quiz list.
@@ -68,7 +71,7 @@ included.
   partial unique index then still turns a second room in one course into a 409, never a 500.
   Every other transaction that touches games locks a game row before its player rows, and a
   quiz row before a game row. Keep both orders.
-- Every end outside the live server goes through `FisherGameEnding`: the Expiry row, a close
+- Every end outside the live server goes through `FisherGameEnding`: the expiry rule, a close
   over REST, a quiz delete's check and a course delete. Each runs on a game row its
   transaction has locked, raises `server_counter`, and is flushed at once: Hibernate runs
   inserts before updates, so an unflushed end meets the unique index under a new room.
@@ -88,10 +91,22 @@ included.
   unfinished state or the save's own state, so a retried END or CLOSE is OK), then an upsert
   of every player row it carries. No row updated is REFUSED and nothing else is written; a
   database error is FAILED. Nothing keys on an engine save id: they restart at a rebuild.
-- `takeOver` runs the Expiry row before it takes a game, and refuses one that is over:
+- `takeOver` runs the expiry rule before it takes a game, and refuses one that is over:
   `rebuild` checks no expiry.
 - The START save writes `fisher_games.questions` from `questionsForStart`'s copy, which keeps
   the quiz question ids; the engine's questions carry none. The two must match.
+- A game's state is `LOBBY`, `RUNNING`, `FINISHED` or `CLOSED`. `CLOSED` is a lobby that ended
+  with no game. Paused is no saved state: a rebuilt game follows the engine's restart wait.
+  Ended early is a flag on `FINISHED`.
+- `last_activity_at` follows the engine's `lastActivity` (its rule is in `engine/CLAUDE.md`).
+  Outside the engine it is written at open, by every `takeOver` (each time a room loads its
+  game, the same server included) and by `FisherGameEnding.finishEarly`, not by a close.
+- The numbers of `application.fisher` (sea, swim speed, hooks, tap limit, timings, caps) are
+  held in `application.yaml`, and `FisherSettingsFileTest` pins them. The sea and the hooks
+  reach the browser in `joined`. The swim bounds and the slots are worked out in
+  `FisherProperties.rules`, the bounds' maximum from the sea size.
+- A live server's address is `<live.url>/api/v1/courses/{courseId}/games/tangerine-fisher/live`,
+  one connection per person per course's room. A REST address sent to the live server is a 404.
 - `FisherServerName` is a random id made at boot, never a setting.
 - The services' and the store's `Clock` is a constructor parameter whose default is the
   system clock, as in `race/`: a `Clock` bean added anywhere would be injected silently.
@@ -122,7 +137,7 @@ the `FisherLiveRooms` seam.
 - The live path is a permitted endpoint in `security.json`: the token travels in the first
   message, `auth`, never in a header, a cookie or the address. The origins allowed are
   `security.json`'s cors list, read there.
-- Message names and close codes live in `LiveProtocol` alone: the plan's 4001 to 4008, and
+- Message names and close codes live in `LiveProtocol` alone: 4001 to 4008, and
   1001 (silent or fallen behind), 1011 (a server error) and 1013 (the cap on connections not
   signed in, found at open). A browser sees a refused handshake (503, or 403 for an origin off
   the list) as 1006.
@@ -188,7 +203,7 @@ the `FisherLiveRooms` seam.
   flight, no player connected) is refused before `questionsForStart`, which takes the quiz's
   row lock.
 - At each reveal the room logs `Tangerine Fisher game <id> question <n>: planned end <ms>, real
-  end <ms>, late <ms> ms`. The load test of the plan's step 17 reads this line.
+  end <ms>, late <ms> ms`. The load test reads this line.
 - A room takes its game over and `rebuild`s it once, when its first person arrives, a fresh
   lobby included. One room holds one game for its whole life, so every save answer belongs
   to the game that asked.
@@ -197,7 +212,7 @@ the `FisherLiveRooms` seam.
   result. A START save is never folded with another and carries the copy from the same
   `questionsForStart` whose questions went to `askStart`. A save that throws is FAILED. A
   FAILED END or CLOSE is tried again after each pause of `LiveRooms.SAVE_RETRY_MS`, then
-  given up with an error: the game is left to the Expiry row.
+  given up with an error: the game is left to the expiry rule.
 - A REFUSED save makes the engine say Stop: every connection of the room closes with 4003 and
   the room leaves memory. After the END save every connection closes with 4004 "This game has
   ended.", after a lobby's CLOSE save with 4003. Until the room leaves, a player or the host
@@ -214,7 +229,7 @@ the `FisherLiveRooms` seam.
 - A reveal line's `hook` comes from the room's `bitten`, filled from each `Out.Locked` of the
   question and emptied at the next `Out.Opened`, never from the engine's state after the step,
   which may already hold the next question.
-- `HiddenPhase.maySee` is the Hidden phase row's one home: every live `swim` and the snapshot of
+- `HiddenPhase.maySee` is the one home of the hidden-phase rule: every live `swim` and the snapshot of
   `joined` go through it, judged against the game after the step.
 - Every server message's fields are built in `LiveMessages` alone. The shapes the engine does
   not check are checked in `LiveRooms.command`: a wrong one closes with 4008.
@@ -238,16 +253,16 @@ live server with nothing replaced and checks its handler holds the real rooms.
 `FisherLiveDatabaseTest` plays over real sockets against Postgres and runs only in the
 migration check, like `FisherDatabaseTest`.
 
-The load test of the plan's step 17 runs the built jar as two processes through
+The load test runs the built jar as two processes through
 `scripts/fisher-local.sh`, never `bootRun`. The launcher starts nothing unless its datasource is
 `jdbc:postgresql://localhost:55432/<db>` on the `fisher-pg` container (from inside a container,
 `host.docker.internal:55432` or `fisher-pg:5432` only); it passes every setting in a cleared
 environment with a token key made for the run, from an empty working directory, so no `.env` and no
 real secret is read. Both listen on 127.0.0.1, and ports 8080 and 8081 are refused unless
 `--allow-8080` is given, for the browser play only. The live process gets the live service's JVM
-flags as `JAVA_TOOL_OPTIONS` from the launcher's `LIVE_JAVA_TOOL_OPTIONS`, their only copy today; the
-release step will give the live service the same variable. They are never part of the image, which
-the main service runs on the JVM's defaults. About five minutes:
+flags as `JAVA_TOOL_OPTIONS` from the launcher's `LIVE_JAVA_TOOL_OPTIONS`. The live service has the
+same variable, set by `deploy/deploy-live.sh`, whose `LIVE_JAVA_TOOL_OPTIONS` must equal the launcher's.
+They are never part of the image, which the main service runs on the JVM's defaults. About five minutes:
 
 ```sh
 docker exec fisher-pg psql -U postgres -c 'CREATE DATABASE fisher_load'   # then ./gradlew bootJar; npm install in scripts/fisher

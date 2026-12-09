@@ -9,29 +9,39 @@ secrets. Run nothing here unless the owner asks for a deploy.
   `libforgzbe` (the main server, `deploy.sh`) and `libforgzbe-live` (Tangerine Fisher's live
   server, `deploy-live.sh`).
 - A release is a push. A push to `production` on GitHub deploys by itself: a Cloud Build
-  trigger builds the `Dockerfile` and updates the service to the new image, in about six
-  minutes. So a push needs the owner's word as a deploy does, and a push that carries a
-  migration applies it to the real database.
-- The trigger changes the image only, and of `libforgzbe` only. Secrets, environment
-  variables, memory and instance limits stay as the last run of `deploy.sh` set them.
-  `libforgzbe-live` keeps the image and settings its last run of `deploy-live.sh` gave it.
+  trigger runs four steps: build the `Dockerfile`, push the image, update `libforgzbe`, then
+  update `libforgzbe-live` with the same image ("Deploy live"). So a push needs the owner's
+  word as a deploy does, a push that carries a migration applies it to the real database, and
+  a push restarts the live service: a game running then is interrupted and resumes after the
+  restart wait.
+- The trigger changes the image only, of both services. Secrets, environment variables,
+  memory and instance limits stay as the last run of `deploy.sh` (for `libforgzbe`) and
+  `deploy-live.sh` (for `libforgzbe-live`) set them.
 - `deploy.sh` builds with Cloud Build, pushes to Artifact Registry and deploys the working
-  tree, pushed or not. Run it only for a change to those settings, and never while the
-  trigger's build of a push is running: the two deploys conflict and one fails.
-  `gcloud builds list --project library4gz` shows a running build.
-- `deploy-live.sh` builds no image: it reads the image `libforgzbe` runs now and deploys that
-  same image as `libforgzbe-live`, at 1Gi, one CPU, `--scaling=auto`, 0 to 1 instances,
-  concurrency 1000, timeout 3600 s, with `FISHER_LIVE_ENABLED=true`,
+  tree, pushed or not, to `libforgzbe` only: afterwards the two services run different images
+  until the next push or a run of `deploy-live.sh`. Run it only for a change to `libforgzbe`'s
+  settings (`FISHER_LIVE_URL` included), and never while the trigger's build of a push is
+  running: the two deploys conflict and one fails. `gcloud builds list --project library4gz`
+  shows a running build.
+- `deploy-live.sh` is needed only to change the live service's settings or to recreate it.
+  It builds no image: it reads the image `libforgzbe` runs now and deploys that same image as
+  `libforgzbe-live`, at 1Gi, one CPU, `--scaling=auto`, 0 to 1 instances, concurrency 1000, timeout 3600 s, with `FISHER_LIVE_ENABLED=true`,
   `SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE=3` and the live JVM flags. It never sets
   `FISHER_LIVE_URL`. It stops if the image cannot be read, and prints the live address last.
   Its `--set-env-vars` list is split on `|` (gcloud's `^|^` form) because the flags hold
   spaces: no value there may hold a `|`.
-- The live address lives in `deploy.sh` alone, as `FISHER_LIVE_URL` (`wss://` plus the live
-  service's host), and `deploy.sh` sets it on `libforgzbe`. A live address Google gives that
-  differs from it is corrected in `deploy.sh`.
-- Order: `libforgzbe` first, then `deploy-live.sh` (it copies the main service's image), then
-  the address is switched on `libforgzbe`. Run `deploy.sh` only once `libforgzbe-live` exists:
-  it turns rooms on with that address.
+- `FISHER_LIVE_URL` is set on `libforgzbe`, and `deploy.sh` carries it (`wss://` plus the
+  live service's project-number host). Google gives the service a second address form,
+  `https://libforgzbe-live-<hash>-as.a.run.app`, for the same service. The trigger leaves
+  the variable as it is.
+- Limits of the live service. It is capped at one instance (`--max-instances 1`): rooms live in
+  memory: more than one instance would split a room. A socket is cut after 60 minutes by the
+  platform's request timeout (`--timeout 3600`). The instance sleeps at zero, so the first join
+  after a quiet spell waits for a cold start. CPU is throttled while no request
+  is open.
+- `deploy.sh` always sets `FISHER_LIVE_URL`, which turns rooms on. To create the services from
+  nothing, run `deploy.sh`, then `deploy-live.sh` (it copies `libforgzbe`'s image). Between
+  the two runs an Open room succeeds and its room cannot be reached.
 - Secrets come from Google Secret Manager at runtime: `SUPABASE_PROJECT_REF`,
   `SUPABASE_DB_PASSWORD`, `JWT_SECRET_KEY`, `BREVO_API_KEY`, `GOOGLE_CLIENT_ID`.
 - `MAIL_PROVIDER`, `MAIL_FROM_NAME` and `MAIL_FROM_ADDRESS` are plain environment

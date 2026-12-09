@@ -9,8 +9,8 @@ saved rows and expiry.
 
 - No Spring, no JPA, no thread, no timer, no system clock, no global random. Every time is a
   server millisecond passed in with the event; the random source is a parameter.
-- The engine holds none of the plan's Fixed numbers. `Rules` carries them, filled by the
-  caller from `application.fisher`; tests build it with the table's values.
+- The engine holds no fixed number. `Rules` carries them, filled by the caller from
+  `application.fisher`; tests build it with the values of `application.yaml`.
 - Event times must not go backwards: the caller stamps each event in the order it hands
   them over. An earlier time is read as the latest one seen (`Room.lastAt`), which every
   round and game event, a wake included, moves to its own time.
@@ -41,6 +41,11 @@ saved rows and expiry.
   the arrival, both counted from the tap.
 - When a question ends, by the clock or because every connected member has answered, a
   member's fish still swimming to a hook bites it, connected or not.
+- A question ends early only when every connected member has answered and at least one member
+  is connected; it is checked again when a member drops and when one returns, so a returning
+  member who had answered can end the question. With no member connected the clock
+  runs to its end. "More than half" is strictly more than half of the members, not of the room.
+- A host who watches never counts as a member or a player. Watch or Play is fixed at Start.
 - Every player of the room gets a reveal line; a non-member counts as no answer. A hook
   reveal slimes every player with no answer and unslimes the rest; a net reveal unslimes
   everyone. Places follow points, then `Player.rightMs`, then slot.
@@ -59,9 +64,9 @@ saved rows and expiry.
   (category Cf); Matching keeps them.
 - In a net round `Out.Clock` goes out only when the deadline or `safe` changed, and
   `Out.Locked` carries no hook. No output carries an answer's text or says it was right; a
-  clock change follows from it by the Net deadline row.
+  clock change follows from it by `NetRound.deadline`.
 - `Out.Swam`, `Out.Locked` and `Out.Refused` name their player; `Opened`, `Count`, `Clock`
-  and `Revealed` are for everyone. Who may receive a swim (the Hidden phase row) is the
+  and `Revealed` are for everyone. Who may receive a swim (the hidden phase) is the
   caller's filter.
 - `openHook` and `openNet` first settle what fell due, then throw while a question is still
   open or no player is connected. A `Game` waits before the lead-in instead.
@@ -88,7 +93,9 @@ saved rows and expiry.
   for a player. Its start puts every fish on its slot with no `Out.Swam`: the `Out.Break` says
   so. Its rainbow and slime are the next question's. `reveal.nextAt` is still the reveal's
   end, the break's start. A break is never saved. End and the empty end end the game in one.
-- `gameTap` holds the Taps taken row: a spot from a connected player in the lobby, a break, a
+- Opening a hook question puts every fish on its slot. A tap outside the swim bounds is
+  clamped to them.
+- `gameTap` holds the rules of which taps are taken: a spot from a connected player in the lobby, a break, a
   lead-in of either kind or an open net question goes through `takeTap` alone (the clamp and
   the limit, no member or answer check); in an open hook question's clock, the round's `tap`,
   which alone takes a hook. Nothing in a reveal, a pause or a wait. The limit's second runs on

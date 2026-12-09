@@ -41,10 +41,11 @@ entity and its table differ.
   folder under `plans` until the release. `V13__race_gold_catch_up.sql` and
   `V14__race_looks_copy.sql` came from there with the release of Lightning Kart's gold, Garage
   and Lucky Draw: each ran once, and neither is ever edited or run by hand.
-- `V15__fisher.sql` creates four empty tables that the deployed server does not use. It
-  reaches the real database only with the push that releases Tangerine Fisher; until then
-  it may still change. Once any run has applied it there, it is frozen like every deployed
-  migration, and a later schema change is V16.
+- `V15__fisher.sql` creates Tangerine Fisher's four tables and is deployed. Never edit it:
+  a later schema change is a new migration, V16 or higher. The comments inside V15 are frozen
+  with it and two are out of date: its header says the server reads none of it, and the
+  `fisher_game_players` comment says a watching host has no row. The rules are in
+  `fisher/CLAUDE.md`.
 - A migration that a local `bootRun` has applied to the real database counts as deployed:
   never edit it afterwards.
 - The check below refuses to migrate unless the datasource Spring resolved is on localhost or

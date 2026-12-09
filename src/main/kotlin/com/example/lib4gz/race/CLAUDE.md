@@ -6,6 +6,9 @@ module, the gold a race pays into `game_wallets`, the racer's look, one per cour
 `race_garages`, and Lucky Draw: the items a person has drawn, in `race_items`, and one row
 per draw in `race_draws`.
 
+Kept in both repositories: `../contracts/lightning-kart.md`, a path from this repository's
+root. Read it before changing a number, an id, a limit or a price here.
+
 Entry points: `service/RaceService.kt`, `repo/RaceRepo.kt` (the answer statement),
 `repo/RaceResultRepo.kt` (the leaderboard queries), `repo/RaceWalletRepo.kt` (the gold),
 `repo/RaceGarageRepo.kt` (the look and the draw counters), `repo/RaceDrawRepo.kt` (the drawn
