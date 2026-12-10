@@ -70,7 +70,8 @@ internal const val MAX_TITLE_LENGTH = 100
 internal const val MAX_TEXT_LENGTH = 1000
 internal const val MAX_OPTION_LENGTH = 200
 internal const val MAX_ACCEPTED_LENGTH = 200
-internal const val CHOICE_OPTIONS = 4
+internal const val MIN_CHOICE_OPTIONS = 2
+internal const val MAX_CHOICE_OPTIONS = 4
 internal const val MAX_ACCEPTED = 10
 internal const val MAX_QUESTIONS = 50
 internal const val MIN_SECONDS = 5
@@ -112,8 +113,10 @@ internal fun checkQuestion(label: String, draft: FisherQuestionDraft?): CheckedQ
     return when (kind) {
         FisherQuestionKind.CHOICE -> {
             val options = draft.options.orEmpty()
-            if (options.size != CHOICE_OPTIONS) {
-                throw BadRequestException("$label needs exactly $CHOICE_OPTIONS options; it has ${options.size}.")
+            if (options.size !in MIN_CHOICE_OPTIONS..MAX_CHOICE_OPTIONS) {
+                throw BadRequestException(
+                    "$label needs between $MIN_CHOICE_OPTIONS and $MAX_CHOICE_OPTIONS options; it has ${options.size}."
+                )
             }
             if (options.any { it.isNullOrBlank() }) {
                 throw BadRequestException("$label has an empty option.")
@@ -127,7 +130,7 @@ internal fun checkQuestion(label: String, draft: FisherQuestionDraft?): CheckedQ
             }
             val correctIndex = draft.correctIndex
             if (correctIndex == null || correctIndex !in trimmed.indices) {
-                throw BadRequestException("$label needs one of its $CHOICE_OPTIONS options marked as right.")
+                throw BadRequestException("$label needs one of its options marked as right.")
             }
             CheckedQuestion(kind, text, trimmed, correctIndex, emptyList(), seconds)
         }

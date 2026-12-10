@@ -93,7 +93,7 @@ data class Game(
     val finishedAt: Long? = null,
     val endedEarly: Boolean = false,
     val questions: List<Question> = emptyList(),
-    val orders: List<List<Int>> = emptyList(),
+    val orders: List<List<Int?>> = emptyList(),
     val done: Int = 0,
     val startSave: Long? = null,
     val revealUntil: Long? = null,
@@ -217,8 +217,7 @@ fun askStart(game: Game, person: String, questions: List<Question>, at: Long, ra
             g.room.players.none { it.connected } -> refuse(g, person, NOBODY, out)
             questions.isEmpty() -> refuse(g, person, NO_QUESTIONS, out)
             else -> {
-                val hooks = g.room.rules.hooks.size
-                val orders = questions.map { if (it.kind == Kind.CHOICE) hookOrder(hooks, random) else emptyList() }
+                val orders = questions.map { if (it.kind == Kind.CHOICE) hookOrder(g.room.rules, it.options.size, random) else emptyList() }
                 val ng = g.copy(questions = questions, orders = orders, startedAt = t, lastActivity = t)
                 val saved = save(ng, SaveKind.START, out, GameState.RUNNING)
                 saved.copy(startSave = saved.saves)
@@ -366,7 +365,7 @@ fun rebuild(rules: Rules, saved: Saved, at: Long, random: Random): Game {
         lastActivity = saved.lastActivity,
         startedAt = saved.startedAt,
         questions = saved.questions,
-        orders = saved.questions.map { if (it.kind == Kind.CHOICE) hookOrder(rules.hooks.size, random) else emptyList() },
+        orders = saved.questions.map { if (it.kind == Kind.CHOICE) hookOrder(rules, it.options.size, random) else emptyList() },
         done = saved.done
     )
     return when {

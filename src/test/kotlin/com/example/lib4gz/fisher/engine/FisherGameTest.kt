@@ -15,7 +15,21 @@ private object InOrder : Random() {
     override fun nextInt(bound: Int) = bound - 1
 }
 
+/** Gives [values] in turn to `nextInt(bound)`, then `bound - 1` (option order), and records every bound read. */
+private class Recorded(vararg values: Int) : Random() {
+    private val left = ArrayDeque(values.toList())
+    val bounds = mutableListOf<Int>()
+    override fun nextInt(bound: Int): Int {
+        bounds += bound
+        val value = left.removeFirstOrNull() ?: (bound - 1)
+        require(value in 0 until bound) { "Roll $value is outside 0 until $bound" }
+        return value
+    }
+}
+
 private val H = Question(Kind.CHOICE, "2 + 2?", listOf("4", "3", "5", "22"), 0, emptyList(), 20_000)
+private val H2 = Question(Kind.CHOICE, "True?", listOf("yes", "no"), 1, emptyList(), 20_000)
+private val H3 = Question(Kind.CHOICE, "A, B or C?", listOf("a", "b", "c"), 2, emptyList(), 20_000)
 private val N = Question(Kind.FILL, "The capital of France is ___.", emptyList(), null, listOf("Paris"), 20_000)
 
 /** Applies each event in turn and gathers the outputs. */
@@ -928,5 +942,87 @@ class FisherGameTest {
         assertTrue(ranking.all { it.streak == 0 })
         assertEquals(4, g.saves(SaveKind.QUESTION_END).size)
         assertFalse(g.game.endedEarly)
+    }
+
+    // ---- Two to four options ----
+
+    /** P0 taps the [right] spot, P1 first an [unused] one, which takes nothing, then the [wrong] one; then the question runs out. */
+    private fun G.playHook(right: Int, wrong: Int, unused: Int?): G {
+        val cs = cs
+        if (unused != null) {
+            val before = all<Out.Swam>().count { it.player == "p1" }
+            hook("p1", unused, cs)
+            assertEquals(before, all<Out.Swam>().count { it.player == "p1" })
+        }
+        return hook("p0", right, cs).hook("p1", wrong, cs).finishQuestion()
+    }
+
+    @Test
+    fun `Two to four options - a mixed game has four places with nothing at an unused spot, one read per option but the last at Start, and the asker unchanged`() {
+        val g = lobby(2)
+        val random = Recorded()
+        g.apply(askStart(g.game, HOST, listOf(H2, H, N, H3, H2), 1000, random))
+        assertEquals(listOf(2, 4, 3, 2, 3, 2, 2), random.bounds)
+        assertEquals(listOf(listOf(null, 0, 1, null), listOf(0, 1, 2, 3), emptyList<Int>(), listOf(0, 1, 2, null), listOf(null, 0, 1, null)), g.game.orders)
+        g.saved(g.saves(SaveKind.START).single().id, SaveResult.OK, 1000)
+        assertEquals(listOf(null, "yes", "no", null), snapshot(g.game, "p0", 1000).question!!.options)
+
+        g.playHook(right = 2, wrong = 1, unused = 0)
+        g.playHook(right = 0, wrong = 1, unused = null)
+        g.answer("p0", "Paris", g.cs).finishQuestion()
+        g.playHook(right = 2, wrong = 0, unused = 3)
+        g.playHook(right = 2, wrong = 1, unused = 3)
+
+        val opened = g.all<Out.Opened>()
+        assertEquals(
+            listOf(listOf(null, "yes", "no", null), listOf("4", "3", "5", "22"), emptyList<String>(), listOf("a", "b", "c", null), listOf(null, "yes", "no", null)),
+            opened.map { it.options }
+        )
+        // The asker goes round the four anglers on hook questions, a resting angler included (3 on the last).
+        assertEquals(listOf(0, 1, 3, 2, 3), opened.map { it.asker })
+        val reveals = g.all<Out.Revealed>().map { it.reveal }
+        assertEquals(listOf(2, 0, null, 2, 2), reveals.map { it.rightHook })
+        assertEquals(List(5) { Outcome.RIGHT }, reveals.map { r -> r.players.first { it.id == "p0" }.outcome })
+        assertEquals(listOf(Outcome.WRONG, Outcome.WRONG, Outcome.NONE, Outcome.WRONG, Outcome.WRONG), reveals.map { r -> r.players.first { it.id == "p1" }.outcome })
+        assertEquals(listOf(1, 1, 0, 1), g.all<Out.Locked>().filter { it.player == "p1" }.map { it.hook })
+        assertEquals(1, g.all<Out.Ended>().size)
+    }
+
+    @Test
+    fun `Two to four options - a game rebuilt mid-game draws every order again for its sizes and plays on with them`() {
+        val g = lobby(2).start(listOf(H2, H3, H, H2), 1000)
+        g.playHook(right = 2, wrong = 1, unused = 0)
+        g.hook("p0", 2, g.cs).hook("p1", 0, g.cs)
+        while (g.round.isOpen) g.wake(g.wakeAt!!)
+        val saved = g.saves(SaveKind.QUESTION_END).last().saved
+        assertEquals(2, saved.done)
+
+        // Reads: two options 1, three options 2, four options 3, two options 1, in question order.
+        val random = Recorded(1, 2, 1, 0, 0, 0, 0)
+        val r = G(rebuild(testRules, saved, 100_000, random))
+        assertEquals(listOf(2, 3, 2, 4, 3, 2, 2), random.bounds)
+        assertEquals(listOf(listOf(null, 0, 1, null), listOf(0, 1, 2, null), listOf(1, 2, 3, 0), listOf(null, 1, 0, null)), r.game.orders)
+        r.join("p0", 101_000).join("p1", 101_000).wake(121_000)
+
+        val q3 = r.all<Out.Opened>().single()
+        assertEquals(listOf(3, listOf("3", "5", "22", "4"), 2), listOf(q3.n, q3.options, q3.asker))
+        r.hook("p0", 3, r.cs).hook("p1", 0, r.cs).finishQuestion()
+        val q4 = r.all<Out.Opened>().last()
+        assertEquals(listOf(4, listOf(null, "no", "yes", null), 3), listOf(q4.n, q4.options, q4.asker))
+        r.playHook(right = 1, wrong = 2, unused = 3)
+        assertEquals(listOf(3, 1), r.all<Out.Revealed>().map { it.reveal.rightHook })
+        assertEquals(List(2) { Outcome.RIGHT }, r.all<Out.Revealed>().map { rv -> rv.reveal.players.first { it.id == "p0" }.outcome })
+        assertEquals(1, r.all<Out.Ended>().size)
+    }
+
+    @Test
+    fun `Two to four options - a four-option game saved before the release is rebuilt with the orders it always drew`() {
+        val saved = lobby(1).start(listOf(H, N, H), 1000).saves(SaveKind.START).single().saved
+        val random = Recorded(0, 0, 0, 3, 0, 1)
+        val r = G(rebuild(testRules, saved, 100_000, random))
+        assertEquals(listOf(4, 3, 2, 4, 3, 2), random.bounds)
+        assertEquals(listOf(listOf(1, 2, 3, 0), emptyList<Int>(), listOf(2, 1, 0, 3)), r.game.orders)
+        r.join("p0", 101_000).wake(121_000)
+        assertEquals(listOf("3", "5", "22", "4"), r.all<Out.Opened>().single().options)
     }
 }

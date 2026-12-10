@@ -44,7 +44,10 @@ object LiveMessages {
         }
     )
 
-    /** Never a key: `options` are in hook order and only for a choice. The engine's `deadline` is not sent either. */
+    /**
+     * Never a key: `options` are in hook order, one place per hook spot with null at a spot the question does not
+     * use, and only for a choice. The engine's `deadline` is not sent either.
+     */
     fun question(o: Out.Opened): Map<String, Any?> {
         val fields = mutableListOf<Pair<String, Any?>>(
             "n" to o.n,

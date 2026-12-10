@@ -45,6 +45,10 @@ import { fileURLToPath } from 'node:url';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 
 const HOOKS = [[260, 330], [620, 330], [980, 330], [1340, 330]];
+/** The hook spots a question uses: the indexes of its options that are not null. */
+const usedSpots = (options) => options.flatMap((o, h) => (o === null ? [] : [h]));
+/** The spots a question of [count] options must use: the server's `Rules.usedHooks`. */
+const SPOTS_FOR = { 2: [1, 2], 3: [0, 1, 2], 4: [0, 1, 2, 3] };
 const TAP_MS = 250;            // the limit: 4 taps a second
 const SIGNING_IN = 8;          // connections a worker lets sign in at once; 6 workers stay under max-unsigned (50)
 const REVEAL_MS = 5000;        // the plan's reveal-ms: a reveal's nextAt is its question's end plus this
@@ -968,7 +972,9 @@ class Room {
     const tap = (hook) => this.sendTap(s, q.n, hook);
     if (q.kind === 'choice') {
       const right = q.options.indexOf(spec.options[spec.correctIndex]);
-      const wrong = () => [0, 1, 2, 3].filter((h) => h !== right)[Math.floor(s.rand() * 3)];
+      const used = usedSpots(q.options);
+      const wrongs = used.filter((h) => h !== right);
+      const wrong = () => wrongs[Math.floor(s.rand() * wrongs.length)];
       const forced = s.force?.[q.n];
       const kind = forced ?? (r < 0.45 ? 'right' : r < 0.65 ? 'wrong' : r < 0.75 ? 'none' : r < 0.85 ? 'toRight' : r < 0.9 ? 'toWrong' : r < 0.95 ? 'last100' : 'lateRight');
       const t = forced ? s.forceAt[q.n] : think();
@@ -980,7 +986,7 @@ class Room {
         this.at(s, opens + t, () => tap(first));
         this.at(s, opens + t + 200, () => tap(second));   // before arrival: a swim lasts at least 383 ms
       }
-      if (kind === 'last100') this.at(s, opens + c - 10 - Math.floor(s.rand() * 80), () => tap(Math.floor(s.rand() * 4)));
+      if (kind === 'last100') this.at(s, opens + c - 10 - Math.floor(s.rand() * 80), () => tap(used[Math.floor(s.rand() * used.length)]));
       if (kind === 'lateRight') this.at(s, opens + c - 1200, () => tap(right));
     } else {
       const forced = s.force?.[q.n];
@@ -1034,7 +1040,13 @@ class Room {
     if (q.of !== this.spec.questions.length || q.kind !== spec.kind || q.clockMs !== spec.clockMs || q.text !== spec.text) {
       this.miss('question', `question ${q.n} differs from the quiz: ${JSON.stringify(q).slice(0, 200)}`);
     }
-    if (q.kind === 'choice' && [...q.options].sort().join('|') !== [...spec.options].sort().join('|')) this.miss('question', `question ${q.n}'s options`);
+    if (q.kind === 'choice') {
+      const texts = q.options.filter((o) => o !== null);
+      if (texts.sort().join('|') !== [...spec.options].sort().join('|')) this.miss('question', `question ${q.n}'s options`);
+      if (q.options.length !== 4 || usedSpots(q.options).join() !== (SPOTS_FOR[spec.options.length] ?? []).join()) {
+        this.miss('question', `question ${q.n}'s options ${JSON.stringify(q.options)} are not at the spots of ${spec.options.length} options`);
+      }
+    }
     if (q.kind === 'fill' && q.options !== undefined) this.miss('question', `fill question ${q.n} carries options`);
     if (q.rainbow !== this.lastFastest) this.miss('rainbow-slime', `question ${q.n}: rainbow ${q.rainbow}, expected ${this.lastFastest}`);
     if ([...q.slimed].sort().join() !== [...this.lastNone].sort().join()) this.miss('rainbow-slime', `question ${q.n}: slimed ${q.slimed.length}, expected ${this.lastNone.length}`);

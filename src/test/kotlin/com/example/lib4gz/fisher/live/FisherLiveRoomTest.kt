@@ -123,6 +123,7 @@ class FisherLiveRoomTest {
     private val hook1 = Question(Kind.CHOICE, "Two and two?", listOf("3", "4", "5", "6"), 1, emptyList(), CLOCK_MS)
     private val net2 = Question(Kind.FILL, "The sky is ___", emptyList(), null, listOf("blue", "sky blue"), CLOCK_MS)
     private val hook3 = Question(Kind.CHOICE, "The last letter?", listOf("w", "x", "y", "z"), 3, emptyList(), CLOCK_MS)
+    private val twoOptions = Question(Kind.CHOICE, "True?", listOf("yes", "no"), 1, emptyList(), CLOCK_MS)
 
     // ---- A room ----
 
@@ -277,6 +278,42 @@ class FisherLiveRoomTest {
         assertThat(fill["kind"].asText()).isEqualTo("fill")
         assertThat(fill.toString()).doesNotContain("blue")
         assertThat(room.host.sync().filter { it["t"].asText() != "reveal" }.toString()).doesNotContain("blue")
+    }
+
+    @Test
+    fun `a question of two options sends null at the outer hooks, a tap there takes nothing, and the reveal's right hook is a middle one`() {
+        val room = lobby(listOf(twoOptions), listOf("a", "b"))
+        val questions = room.start()
+        val question = questions.getValue(room["a"])
+        val options = question["options"]
+        assertThat(options.size()).isEqualTo(4)
+        assertThat(options[0].isNull && options[3].isNull).isTrue()
+        assertThat(listOf(options[1].asText(), options[2].asText())).containsExactlyInAnyOrder("yes", "no")
+        val right = if (options[1].asText() == "no") 1 else 2
+        assertThat(questions.getValue(room.host)["options"]).isEqualTo(options)
+
+        // B comes back while the question is open: its snapshot carries the same four places.
+        room["b"].ws.abort()
+        val (b, joined) = join(room.course, room["b"].user)
+        assertThat(joined["snapshot"]["question"]["options"]).isEqualTo(options)
+
+        awaitServerTime(question["opensAt"].asLong())
+        val a = room["a"]
+        a.send("""{"t":"tap","hook":0}""")
+        a.send("""{"t":"tap","hook":3}""")
+        a.send("""{"t":"tap","hook":$right}""")
+        b.send("""{"t":"tap","hook":${3 - right}}""")
+        assertThat(a.next("locked")["hook"].asInt()).isEqualTo(right)
+        val reveal = a.next("reveal")
+        assertThat(reveal["right"].asInt()).isEqualTo(right)
+        val hooks = reveal["players"].associate { it["id"].asText() to it["hook"].asInt() }
+        assertThat(hooks).isEqualTo(mapOf(a.user to right, b.user to 3 - right))
+        // The taps on the outer hooks made no swim, and A's connection stayed open for its locked and reveal.
+        val outer = listOf(0, 3).map { properties.rules.hooks[it].let { p -> p.x to p.y } }
+        room.host.next("reveal")   // every swim the host was sent comes before it
+        val swimsTo = room.host.seen.filter { it["t"].asText() == "swim" }.map { it["to"]["x"].asDouble() to it["to"]["y"].asDouble() }
+        assertThat(swimsTo).contains(properties.rules.hooks[right].let { it.x to it.y })
+        assertThat(swimsTo).doesNotContainAnyElementsOf(outer)
     }
 
     @Test

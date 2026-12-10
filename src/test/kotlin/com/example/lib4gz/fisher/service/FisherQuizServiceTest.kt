@@ -362,12 +362,23 @@ class FisherQuizServiceTest {
     // ---- a choice question ----
 
     @Test
-    fun `a choice question needs exactly four options`() {
+    fun `a choice question of one option or of five is refused with a sentence for a person, and nothing is written`() {
         questions()
-        assertTrue(refusedAdd(choice(options = listOf("a", "b", "c"))).contains("exactly 4 options; it has 3"))
-        assertTrue(refusedAdd(choice(options = listOf("a", "b", "c", "d", "e"))).contains("it has 5"))
-        assertTrue(refusedAdd(choice(options = null)).contains("it has 0"))
+        assertEquals("This question needs between 2 and 4 options; it has 1.", refusedAdd(choice(options = listOf("a"))))
+        assertEquals(
+            "This question needs between 2 and 4 options; it has 5.",
+            refusedAdd(choice(options = listOf("a", "b", "c", "d", "e")))
+        )
+        assertEquals("This question needs between 2 and 4 options; it has 0.", refusedAdd(choice(options = null)))
         assertNothingWritten()
+    }
+
+    @Test
+    fun `a choice question of two, three or four options is stored with them all`() {
+        questions()
+        assertEquals(listOf("true", "false"), add(choice(options = listOf("true", "false"), correctIndex = 1)).options)
+        assertEquals(listOf("a", "b", "c"), add(choice(options = listOf("a", "b", "c"), correctIndex = 2)).options)
+        assertEquals(listOf("a", "b", "c", "d"), add(choice(options = listOf("a", "b", "c", "d"), correctIndex = 3)).options)
     }
 
     @Test
@@ -394,10 +405,13 @@ class FisherQuizServiceTest {
     }
 
     @Test
-    fun `a choice question needs a correct index from 0 to 3`() {
+    fun `a choice question needs a correct index inside its options`() {
         questions()
         for (index in listOf(null, -1, 4)) refusedAdd(choice(correctIndex = index))
         assertEquals(3, add(choice(correctIndex = 3)).correctIndex)
+        val two = listOf("yes", "no")
+        assertEquals("This question needs one of its options marked as right.", refusedAdd(choice(options = two, correctIndex = 2)))
+        assertEquals(1, add(choice(options = two, correctIndex = 1)).correctIndex)
     }
 
     @Test
@@ -585,12 +599,22 @@ class FisherQuizServiceTest {
     }
 
     @Test
-    fun `a copy of a bank question with 3 options is refused, names it, and copies none`() {
+    fun `a copy of bank questions of two and three options keeps them all`() {
+        questions()
+        bank("rqn_two", "true", "false", correctIndex = 1)
+        bank("rqn_three", "a", "b", "c", correctIndex = 2)
+        val copies = copy("rqn_two", "rqn_three")
+        assertEquals(listOf(listOf("true", "false"), listOf("a", "b", "c")), copies.map { it.options })
+        assertEquals(listOf(1, 2), copies.map { it.correctIndex })
+    }
+
+    @Test
+    fun `a copy of a bank question with 5 options is refused, names it, and copies none`() {
         questions()
         bank("rqn_good", "a", "b", "c", "d")
-        bank("rqn_three", "a", "b", "c")
-        val message = assertThrows(BadRequestException::class.java) { copy("rqn_good", "rqn_three") }.message!!
-        assertTrue(message.contains("Bank rqn_three") && message.contains("exactly 4 options; it has 3"), message)
+        bank("rqn_five", "a", "b", "c", "d", "e")
+        val message = assertThrows(BadRequestException::class.java) { copy("rqn_good", "rqn_five") }.message!!
+        assertEquals("The game question \"Bank rqn_five\" needs between 2 and 4 options; it has 5.", message)
         assertNothingWritten()
     }
 
@@ -702,8 +726,8 @@ class FisherQuizServiceTest {
         sent("POST", "/v1/courses/crs_1/games/tangerine-fisher/quizzes/fqz_1/questions:copy", """{"bankQuestionIds":["rqn_1"]}""")
             .andExpect(status().isCreated)
             .andExpect(jsonPath("$[0].kind").value("choice"))
-        sent("POST", "/v1/courses/crs_1/games/tangerine-fisher/quizzes/fqz_1/questions", """{"kind":"choice","text":"Q","options":["a","b","c"],"correctIndex":0}""")
+        sent("POST", "/v1/courses/crs_1/games/tangerine-fisher/quizzes/fqz_1/questions", """{"kind":"choice","text":"Q","options":["a"],"correctIndex":0}""")
             .andExpect(status().isBadRequest)
-            .andExpect(jsonPath("$.errors[0].reason").value("This question needs exactly 4 options; it has 3."))
+            .andExpect(jsonPath("$.errors[0].reason").value("This question needs between 2 and 4 options; it has 1."))
     }
 }

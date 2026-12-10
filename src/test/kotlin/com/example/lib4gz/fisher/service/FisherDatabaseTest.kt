@@ -119,8 +119,9 @@ class FisherDatabaseTest {
     }
 
     /**
-     * An owner (the creator, so a teacher), a course with one module and a bank of three questions: one
-     * of four options, one of three, one hidden. A second course of the same owner has a bank question.
+     * An owner (the creator, so a teacher), a course with one module and a bank of four questions: one
+     * of four options, one of three, one of five (written straight to the table: the bank's own rule
+     * takes four at most), one hidden. A second course of the same owner has a bank question.
      */
     private inner class Fixture {
         val tag = UUID.randomUUID().toString().take(8)
@@ -131,6 +132,7 @@ class FisherDatabaseTest {
         val otherModule = "mod_x$tag"
         val four = "rqn_4$tag"
         val three = "rqn_3$tag"
+        val five = "rqn_5$tag"
         val hidden = "rqn_h$tag"
         val elsewhere = "rqn_e$tag"
         val now = System.currentTimeMillis()
@@ -149,6 +151,7 @@ class FisherDatabaseTest {
             }
             bank(four, course, module, listOf("a", "b", "c", "d"), 2)
             bank(three, course, module, listOf("a", "b", "c"), 0)
+            bank(five, course, module, listOf("a", "b", "c", "d", "e"), 0)
             bank(hidden, course, module, listOf("a", "b", "c", "d"), 0, deletedAt = now)
             bank(elsewhere, otherCourse, otherModule, listOf("a", "b", "c", "d"), 0)
         }
@@ -331,19 +334,22 @@ class FisherDatabaseTest {
     }
 
     @Test
-    fun `a copy stores plain strings with no link to the bank, and refuses 3 options, a hidden and another course's question`() {
+    fun `a copy stores plain strings with no link to the bank, takes 3 options, and refuses 5 options, a hidden and another course's question`() {
         val f = Fixture()
         val quiz = f.quiz()
-        val copies = fisherQuizService.copyFromBank(f.course, quiz, f.owner, FisherCopyRequest(listOf(f.four))).collectList().block()!!
-        val row = jdbc.queryForMap("SELECT kind, options::text AS options, correct_index, accepted::text AS accepted, seconds FROM fisher_questions WHERE id = ?", copies.single().id)
+        val copies = fisherQuizService.copyFromBank(f.course, quiz, f.owner, FisherCopyRequest(listOf(f.four, f.three))).collectList().block()!!
+        fun row(id: String) = jdbc.queryForMap("SELECT kind, options::text AS options, correct_index, accepted::text AS accepted, seconds FROM fisher_questions WHERE id = ?", id)
+        val row = row(copies[0].id)
         assertEquals("CHOICE", row["kind"])
         assertEquals("""["a", "b", "c", "d"]""", row["options"])
         assertEquals(2, row["correct_index"])
         assertEquals("[]", row["accepted"])
         assertEquals(20, row["seconds"])
+        assertEquals("""["a", "b", "c"]""", row(copies[1].id)["options"])
+        assertEquals(0, row(copies[1].id)["correct_index"])
 
         assertThrows(BadRequestException::class.java) {
-            fisherQuizService.copyFromBank(f.course, quiz, f.owner, FisherCopyRequest(listOf(f.four, f.three))).collectList().block()
+            fisherQuizService.copyFromBank(f.course, quiz, f.owner, FisherCopyRequest(listOf(f.four, f.five))).collectList().block()
         }
         assertThrows(ResourceNotFoundException::class.java) {
             fisherQuizService.copyFromBank(f.course, quiz, f.owner, FisherCopyRequest(listOf(f.four, f.hidden))).collectList().block()
@@ -351,8 +357,8 @@ class FisherDatabaseTest {
         assertThrows(ResourceNotFoundException::class.java) {
             fisherQuizService.copyFromBank(f.course, quiz, f.owner, FisherCopyRequest(listOf(f.elsewhere))).collectList().block()
         }
-        // All or none: the refused copies left the one question that was copied first.
-        assertEquals(1, f.places(quiz).size)
+        // All or none: the refused copies left the two questions that were copied first.
+        assertEquals(2, f.places(quiz).size)
     }
 
     @Test

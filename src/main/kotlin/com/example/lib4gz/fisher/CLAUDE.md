@@ -36,7 +36,8 @@ root. Read it before changing a number, an id, a limit, a message or the slug he
 - Options count as the same after trimming, case kept, as the bank's do. Text, options and
   accepted answers are stored trimmed. A draft's fields of the other kind are stored empty.
 - The quiz and question limits and counts sit as constants at the top of `service/FisherQuizService.kt`.
-  The web app's quiz pages copy them.
+  The web app's quiz pages copy them. A choice question holds `MIN_CHOICE_OPTIONS` to
+  `MAX_CHOICE_OPTIONS` options, typed or copied from the bank.
 - `refuseWhileGameUnfinished` in that service is the one check that blocks a quiz delete.
 - A write to a quiz's questions sets the quiz's `updatedAt`, which orders the quiz list.
 
@@ -231,6 +232,9 @@ the `FisherLiveRooms` seam.
   which may already hold the next question.
 - `HiddenPhase.maySee` is the one home of the hidden-phase rule: every live `swim` and the snapshot of
   `joined` go through it, judged against the game after the step.
+- A choice's `options`, in `question` and in the snapshot of `joined`, keep four places in hook
+  order, JSON `null` at a hook spot the question does not use: the web app reads an option by its
+  spot's index.
 - Every server message's fields are built in `LiveMessages` alone. The shapes the engine does
   not check are checked in `LiveRooms.command`: a wrong one closes with 4008.
 - `ping` goes through the room's queue, so its `pong` comes after every message the room sent

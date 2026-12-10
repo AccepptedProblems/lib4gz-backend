@@ -27,16 +27,21 @@ saved rows and expiry.
   lib4gz-fe/src/app/games/tangerine-fisher/engine/cases.json. Change both in one task; the
   two must be byte-equal. Positions are compared within 1e-6 sea units, `arrivesMs` and
   points exactly.
-- `hookOrder` reads the random source exactly `size - 1` times, from `nextInt(size)` down to
-  `nextInt(2)`. Tests feed it fixed rolls.
+- A hook question has two to four options. The four hook spots keep their indexes 0 to 3;
+  `Rules.usedHooks` gives the spots a question uses: all four for four options, 0 to 2 for three,
+  1 and 2 for two. Every hook index in and out of the engine is a spot index, and
+  `Out.Opened.options` holds one place per spot, null at an unused one.
+- `hookOrder` reads the random source exactly `options - 1` times, from `nextInt(options)` down
+  to `nextInt(2)`, then deals the shuffled options over the used spots, lowest first. Tests feed
+  it fixed rolls.
 - The fastest right answer is the lowest `elapsedMs`, then the order the answers were taken
   in: `Swim.seq` in a hook round, `NetAnswer.seq` in a net round. It is the rainbow in both
   kinds, or nobody when no answer was right.
 - The hook round's `tap` drops, with no output, a tap that comes in the lead-in, at or after
   the deadline, from a player who is not a member or not connected, or after the player's
-  answer. Any tap is dropped when broken (a non-finite spot, a hook index out of range) or over
-  the limit: a tap at `t` is over it when `tapsPerSecond` taps were already taken in
-  `(t - 1000, t]`. Dropped taps do not count.
+  answer. Any tap is dropped when broken (a non-finite spot, a hook index out of range, a hook
+  the question does not use) or over the limit: a tap at `t` is over it when `tapsPerSecond`
+  taps were already taken in `(t - 1000, t]`. Dropped taps do not count.
 - A swim case of the shared file starts at 0: `atMs` is the time asked about, `arrivesMs`
   the arrival, both counted from the tap.
 - When a question ends, by the clock or because every connected member has answered, a
@@ -107,8 +112,8 @@ saved rows and expiry.
 - `Wait.until` is null while no time is known: the wait for a player, and the wait after a
   restart before the first player's return. A wait that lifts with no player connected
   becomes the wait for a player, with no `Resumed`.
-- The asker of a hook question is the number of hook questions before it, mod 4; a net
-  question's is 3.
+- The asker of a hook question is the number of hook questions before it, mod 4, even when that
+  angler's spot is unused; a net question's is 3.
 - `emptySince` is set when the last player leaves a running game, at a rebuild, and at
   Start with nobody connected. `emptyEndMs` after it the game ends early whatever its phase.
   An End or an empty end leaves the open question unscored.

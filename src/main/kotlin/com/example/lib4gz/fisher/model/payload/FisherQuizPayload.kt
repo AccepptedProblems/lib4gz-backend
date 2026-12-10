@@ -14,9 +14,9 @@ data class FisherQuestionDraft(
     /** `choice` or `fill`. */
     val kind: String? = null,
     val text: String? = null,
-    /** Exactly four for `choice`. */
+    /** 2 to 4 for `choice`. */
     val options: List<String?>? = null,
-    /** 0 to 3 for `choice`. */
+    /** An index into `options` for `choice`. */
     val correctIndex: Int? = null,
     /** 1 to 10 for `fill`. */
     val accepted: List<String?>? = null,
@@ -48,7 +48,7 @@ data class FisherQuestionResponse(
     /** `choice` or `fill`. */
     val kind: String,
     val text: String,
-    /** Four for `choice`, empty for `fill`. */
+    /** 2 to 4 for `choice`, empty for `fill`. */
     val options: List<String>,
     /** Null for `fill`. */
     val correctIndex: Int?,

@@ -2,7 +2,7 @@ package com.example.lib4gz.fisher.engine
 
 /**
  * The numbers the engine is given, filled by the caller from `application.fisher` and the plan's Fixed numbers.
- * [speed] is in sea units a second. [hooks] are indexed 0 to 3. [slots] holds every slot's point, by slot, at
+ * [speed] is in sea units a second. [hooks] are the four hook spots, indexed 0 to 3. [slots] holds every slot's point, by slot, at
  * least [maxPlayers] of them. [maxAnswerLength] is the longest typed answer, counted after Matching. [looks] are
  * the fish ids; the first is a new player's when the caller gives none it knows. Every `...Ms` is milliseconds.
  */
@@ -28,6 +28,17 @@ data class Rules(
     val looks: List<String>
 ) {
     fun clamp(p: Point) = Point(p.x.coerceIn(swimMin.x, swimMax.x), p.y.coerceIn(swimMin.y, swimMax.y))
+
+    /**
+     * The hook spots a hook question of [options] options uses, lowest first: all four for four, 0 to 2 for three,
+     * the middle two, 1 and 2, for two. Empty for any other number: no such question opens.
+     */
+    fun usedHooks(options: Int): List<Int> = when (options) {
+        4 -> listOf(0, 1, 2, 3)
+        3 -> listOf(0, 1, 2)
+        2 -> listOf(1, 2)
+        else -> emptyList()
+    }
 }
 
 /** A player in a room. [id] is the person's id. [rightMs] is the total `elapsedMs` over right answers. */
@@ -92,14 +103,15 @@ data class Reveal(
 /** What the caller must send. Each output that is one player's says whose in [player]. */
 sealed interface Out {
     /**
-     * A question's lead-in started. [options] are in hook order, empty for a fill; there is no key. [of] (the
-     * number of questions) and [asker] are set by a game, 0 from a round opened alone.
+     * A question's lead-in started. [options] are in hook order, one place per hook spot and null at a spot the
+     * question does not use; empty for a fill. There is no key. [of] (the number of questions) and [asker] are set
+     * by a game, 0 from a round opened alone.
      */
     data class Opened(
         val n: Int,
         val kind: Kind,
         val text: String,
-        val options: List<String>,
+        val options: List<String?>,
         val clockMs: Long,
         val opensAt: Long,
         val deadline: Long,

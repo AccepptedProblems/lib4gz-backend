@@ -92,22 +92,22 @@ function token(user, role) {
   return `${body}.${sig}`;
 }
 
-// ---- The quiz: 7 hook (choice) and 3 net (fill) questions, mixed ----
+// ---- The quiz: 7 hook (choice) questions of 2, 3 and 4 options and 3 net (fill) questions, mixed ----
 
 const CHOICE_SECONDS = 8;
 const FILL_SECONDS = 10;
 const QUIZ_TITLE = 'Load test quiz';
 const QUESTIONS = [
   { kind: 'CHOICE', text: 'What is 3 + 4?', options: ['5', '6', '7', '8'], correctIndex: 2 },
-  { kind: 'CHOICE', text: 'Which one is a fish?', options: ['Cat', 'Tuna', 'Crow', 'Frog'], correctIndex: 1 },
+  { kind: 'CHOICE', text: 'Which one is a fish?', options: ['Cat', 'Tuna'], correctIndex: 1 },
   { kind: 'FILL', text: 'The sky is ___', accepted: ['blue', 'sky blue'] },
-  { kind: 'CHOICE', text: 'How many legs has an octopus?', options: ['Six', 'Eight', 'Ten', 'Four'], correctIndex: 1 },
+  { kind: 'CHOICE', text: 'How many legs has an octopus?', options: ['Six', 'Eight', 'Ten'], correctIndex: 1 },
   { kind: 'CHOICE', text: 'Thủ đô của Việt Nam?', options: ['Huế', 'Đà Nẵng', 'Hà Nội', 'Cần Thơ'], correctIndex: 2 },
   { kind: 'FILL', text: 'Thủ đô của Nhật Bản là ___', accepted: ['Tokyo', 'Tô-ki-ô'] },
   { kind: 'CHOICE', text: 'Which is the largest?', options: ['Moon', 'Earth', 'Sun', 'Mars'], correctIndex: 2 },
-  { kind: 'CHOICE', text: '10 / 2 = ?', options: ['2', '5', '8', '20'], correctIndex: 1 },
+  { kind: 'CHOICE', text: '10 / 2 = ?', options: ['2', '5', '8'], correctIndex: 1 },
   { kind: 'FILL', text: '2 + 2 = ___', accepted: ['4', 'four'] },
-  { kind: 'CHOICE', text: 'Tangerines are…', options: ['Blue', 'Orange', 'Purple', 'Grey'], correctIndex: 1 },
+  { kind: 'CHOICE', text: 'Tangerines are…', options: ['Blue', 'Orange'], correctIndex: 1 },
 ];
 
 const pad = (n) => String(n).padStart(2, '0');

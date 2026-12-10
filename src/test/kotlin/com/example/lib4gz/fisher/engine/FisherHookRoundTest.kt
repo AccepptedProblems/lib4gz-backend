@@ -34,6 +34,9 @@ private class Rolls(vararg values: Int) : Random() {
         require(value in 0 until bound) { "Roll $value is outside 0 until $bound" }
         return value
     }
+
+    /** Every roll given was read. */
+    val used: Boolean get() = left.isEmpty()
 }
 
 /** The open or last question, as a hook round. */
@@ -308,6 +311,109 @@ class FisherHookRoundTest {
         val second = openHook(ended, 2, question, DEADLINE + 5000, Rolls(3, 0, 1))
         assertEquals(listOf(1, 2, 3, 0), first.room.hook.order)
         assertEquals(listOf(2, 1, 0, 3), second.room.hook.order)
+    }
+
+    // ---- Two to four options ----
+
+    private val two = Question(Kind.CHOICE, "True?", listOf("yes", "no"), 1, emptyList(), 20_000)
+    private val three = Question(Kind.CHOICE, "A, B or C?", listOf("a", "b", "c"), 2, emptyList(), 20_000)
+
+    @Test
+    fun `Used hooks - all four for four options, the first three for three, the middle two for two, none otherwise`() {
+        assertEquals(listOf(0, 1, 2, 3), testRules.usedHooks(4))
+        assertEquals(listOf(0, 1, 2), testRules.usedHooks(3))
+        assertEquals(listOf(1, 2), testRules.usedHooks(2))
+        for (n in listOf(0, 1, 5, 6)) assertEquals(emptyList<Int>(), testRules.usedHooks(n))
+    }
+
+    @Test
+    fun `Hook order - reads the random source once per option but the last, and deals the options over the used spots`() {
+        // Four: three reads, nextInt(4), nextInt(3), nextInt(2), the same shuffle of the four spots as ever.
+        val four = Rolls(0, 0, 0)
+        assertEquals(listOf(1, 2, 3, 0), hookOrder(testRules, 4, four))
+        assertTrue(four.used)
+        val four2 = Rolls(3, 0, 1)
+        assertEquals(listOf(2, 1, 0, 3), hookOrder(testRules, 4, four2))
+        assertTrue(four2.used)
+        // Three: nextInt(3) then nextInt(2): [0, 1, 2] -> [2, 1, 0] -> [1, 2, 0] on spots 0, 1, 2; spot 3 unused.
+        val threeRolls = Rolls(0, 0)
+        assertEquals(listOf(1, 2, 0, null), hookOrder(testRules, 3, threeRolls))
+        assertTrue(threeRolls.used)
+        assertEquals(listOf(0, 1, 2, null), hookOrder(testRules, 3, Rolls(2, 1)))
+        // Two: one read, nextInt(2), on the middle spots.
+        val twoRolls = Rolls(0)
+        assertEquals(listOf(null, 1, 0, null), hookOrder(testRules, 2, twoRolls))
+        assertTrue(twoRolls.used)
+        assertEquals(listOf(null, 0, 1, null), hookOrder(testRules, 2, Rolls(1)))
+        // No other number, and nothing read for it.
+        for (n in listOf(1, 5)) {
+            assertThrows(IllegalArgumentException::class.java) { hookOrder(testRules, n, Rolls()) }
+        }
+    }
+
+    @Test
+    fun `Two to four options - the question shows four places, nothing at an unused spot, and the right spot carries the key`() {
+        val q2 = open(room(1), two, random = Rolls(0))
+        assertEquals(listOf(null, "no", "yes", null), q2.out.filterIsInstance<Out.Opened>().single().options)
+        assertEquals(1, q2.room.hook.rightHook)
+        val q3 = open(room(1), three, random = Rolls(0, 0))
+        assertEquals(listOf("b", "c", "a", null), q3.out.filterIsInstance<Out.Opened>().single().options)
+        assertEquals(1, q3.room.hook.rightHook)
+        val q4 = open(room(1), random = Rolls(0, 0, 0))
+        assertEquals(listOf("3", "5", "22", "4"), q4.out.filterIsInstance<Out.Opened>().single().options)
+        assertEquals(3, q4.room.hook.rightHook)
+    }
+
+    @Test
+    fun `Two to four options - a question of one option or of five, or an order off the used spots, does not open`() {
+        for (options in listOf(listOf("a"), listOf("a", "b", "c", "d", "e"))) {
+            val q = Question(Kind.CHOICE, "?", options, 0, emptyList(), 20_000)
+            assertThrows(IllegalArgumentException::class.java) { open(room(1), q, random = Rolls()) }
+        }
+        for (order in listOf(listOf(0, 1, null, null), listOf(null, 0, 0, null), listOf(null, 1, 0), listOf(null, 1, 0, null, null))) {
+            assertThrows(IllegalArgumentException::class.java) { openHookOrdered(room(1), 1, two, OPEN) { order } }
+        }
+        assertEquals(listOf(null, 1, 0, null), openHookOrdered(room(1), 1, two, OPEN) { listOf(null, 1, 0, null) }.room.hook.order)
+    }
+
+    @Test
+    fun `Two to four options - a tap on an unused hook is dropped as broken, and the tap limit does not count it`() {
+        val r = run(room(1), two, Rolls(0))
+        r.tap("p0", hook(0), START)
+        r.tap("p0", hook(3), START)
+        assertTrue(r.out.isEmpty())
+        assertTrue(r.room.taps.isEmpty())
+        for (i in 1..3) r.tap("p0", spot(400.0 + i, 500.0), START + i)
+        r.tap("p0", hook(3), START + 4)
+        r.tap("p0", hook(2), START + 5) // the fourth taken in this second
+        r.tap("p0", spot(500.0, 500.0), START + 6) // the fifth: over the limit
+        assertEquals(listOf(null, null, null, 2), r.swims("p0").map { it.swim.hook })
+        val r3 = run(room(1), three, Rolls(0, 0))
+        r3.tap("p0", hook(3), START)
+        assertTrue(r3.out.isEmpty())
+        r3.tap("p0", hook(0), START)
+        assertEquals(listOf<Int?>(0), r3.swims("p0").map { it.swim.hook })
+    }
+
+    @Test
+    fun `Two to four options - a fish bites a used spot, and the reveal's right hook is the spot that carries the key`() {
+        // Two: "no" (the key) on spot 1, "yes" on spot 2.
+        val r2 = run(room(2), two, Rolls(0))
+        r2.tap("p0", hook(1), START).tap("p1", hook(2), START).wake(DEADLINE)
+        assertEquals(listOf(Out.Locked("p0", 1), Out.Locked("p1", 2)), r2.out.filterIsInstance<Out.Locked>().sortedBy { it.player })
+        assertEquals(1, r2.reveal!!.rightHook)
+        assertEquals(listOf(Outcome.RIGHT, Outcome.WRONG), listOf(r2.result("p0").outcome, r2.result("p1").outcome))
+        assertEquals(1000, r2.result("p0").gained)
+        // Three: "b", "c", "a" on spots 0, 1, 2; the key "c" on spot 1.
+        val r3 = run(room(2), three, Rolls(0, 0))
+        r3.tap("p0", hook(1), START).tap("p1", hook(0), START).wake(DEADLINE)
+        assertEquals(1, r3.reveal!!.rightHook)
+        assertEquals(listOf(Outcome.RIGHT, Outcome.WRONG), listOf(r3.result("p0").outcome, r3.result("p1").outcome))
+        // Four, as ever: spot 3 carries the key "4".
+        val r4 = run(room(2), random = Rolls(0, 0, 0))
+        r4.tap("p0", hook(3), START).tap("p1", hook(0), START).wake(DEADLINE)
+        assertEquals(3, r4.reveal!!.rightHook)
+        assertEquals(listOf(Outcome.RIGHT, Outcome.WRONG), listOf(r4.result("p0").outcome, r4.result("p1").outcome))
     }
 
     // ---- Hook answer ----

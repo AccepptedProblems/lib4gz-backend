@@ -5,11 +5,14 @@ import java.util.Random
 /** A member's answer: the hook bitten, `elapsedMs` at the tap that led to the bite, that tap's [seq], and the bite's time. */
 data class HookAnswer(val hook: Int, val elapsedMs: Long, val seq: Long, val at: Long)
 
-/** One hook question. [order] maps a hook to its option: hook `h` carries `options[order[h]]`. Taps are its answers. */
+/**
+ * One hook question. [order] maps a hook spot to its option: spot `h` carries `options[order[h]]`, and nothing
+ * where `order[h]` is null, a spot the question does not use. Taps are its answers.
+ */
 data class HookRound(
     override val n: Int,
     override val question: Question,
-    val order: List<Int>,
+    val order: List<Int?>,
     override val openedAt: Long,
     override val clockStart: Long,
     override val deadline: Long,
@@ -22,15 +25,22 @@ data class HookRound(
 }
 
 /**
- * A random hook order of [size] hooks: Fisher-Yates from the last place down, `random.nextInt(i + 1)` read once
- * for each `i` from `size - 1` to 1.
+ * A random hook order for a question of [options] options: one place per hook spot of [rules], null at a spot
+ * the question does not use ([Rules.usedHooks]). The options are shuffled by Fisher-Yates from the last place
+ * down, `random.nextInt(i + 1)` read once for each `i` from `options - 1` to 1, then dealt over the used spots
+ * lowest first. With four options that is a shuffle of the four spots. Throws for a number of options no hook
+ * question has.
  */
-fun hookOrder(size: Int, random: Random): List<Int> {
-    val order = MutableList(size) { it }
-    for (i in size - 1 downTo 1) {
+fun hookOrder(rules: Rules, options: Int, random: Random): List<Int?> {
+    val used = rules.usedHooks(options)
+    require(used.isNotEmpty() && used.all { it in rules.hooks.indices }) { "Not a hook question" }
+    val dealt = MutableList(options) { it }
+    for (i in options - 1 downTo 1) {
         val j = random.nextInt(i + 1)
-        order[i] = order[j].also { order[j] = order[i] }
+        dealt[i] = dealt[j].also { dealt[j] = dealt[i] }
     }
+    val order = MutableList<Int?>(rules.hooks.size) { null }
+    used.forEachIndexed { k, spot -> order[spot] = dealt[k] }
     return order
 }
 
@@ -41,24 +51,28 @@ fun hookOrder(size: Int, random: Random): List<Int> {
  * instead.
  */
 fun openHook(room: Room, n: Int, question: Question, at: Long, random: Random): Step =
-    openHookOrdered(room, n, question, at) { hookOrder(it, random) }
+    openHookOrdered(room, n, question, at) { hookOrder(room.rules, question.options.size, random) }
 
-/** [openHook] with the hook order given by [order], called with the number of hooks. */
-internal fun openHookOrdered(room: Room, n: Int, question: Question, at: Long, order: (Int) -> List<Int>): Step {
+/** [openHook] with the hook order given by [order]. */
+internal fun openHookOrdered(room: Room, n: Int, question: Question, at: Long, order: () -> List<Int?>): Step {
     val rules = room.rules
-    require(question.kind == Kind.CHOICE && question.options.size == rules.hooks.size) { "Not a hook question" }
+    val used = rules.usedHooks(question.options.size)
+    require(question.kind == Kind.CHOICE && used.isNotEmpty() && used.all { it in rules.hooks.indices }) { "Not a hook question" }
     require(question.correctIndex in question.options.indices) { "No right option" }
     val t = maxOf(at, room.lastAt)
     val out = mutableListOf<Out>()
     val r = settle(room, t, out)
     val members = membersNow(r)
-    val hooks = order(rules.hooks.size)
-    require(hooks.sorted() == rules.hooks.indices.toList()) { "Not a hook order" }
+    val hooks = order()
+    require(
+        hooks.size == rules.hooks.size && hooks.indices.filter { hooks[it] != null } == used &&
+            hooks.filterNotNull().sorted() == question.options.indices.toList()
+    ) { "Not a hook order" }
     val clockStart = t + rules.leadInMs
     val round = HookRound(n, question, hooks, t, clockStart, clockStart + question.clockMs, members)
     val swims = r.players.associate { it.id to Swim.still(rules.slots[it.slot], t) }
     out += Out.Opened(
-        n, Kind.CHOICE, question.text, hooks.map { question.options[it] }, question.clockMs, clockStart,
+        n, Kind.CHOICE, question.text, hooks.map { it?.let(question.options::get) }, question.clockMs, clockStart,
         round.deadline, r.rainbow, r.players.filter { it.slimed }.map { it.id }
     )
     r.players.forEach { out += Out.Swam(it.id, swims.getValue(it.id)) }
@@ -68,8 +82,9 @@ internal fun openHookOrdered(room: Room, n: Int, question: Question, at: Long, o
 /**
  * [player] tapped [target], received by the server at [at]. Taken only in an open hook question, from a
  * connected member who has not answered, inside the clock, under the tap limit; anything else is dropped with
- * no output. A taken tap starts a swim from where the fish is at [at]; a spot is clamped to the swim bounds.
- * A game takes a spot in its other phases itself ([gameTap]).
+ * no output. A hook the question does not use is broken, dropped before the limit counts it. A taken tap starts
+ * a swim from where the fish is at [at]; a spot is clamped to the swim bounds. A game takes a spot in its other
+ * phases itself ([gameTap]).
  */
 fun tap(room: Room, player: String, target: Target, at: Long): Step {
     val out = mutableListOf<Out>()
@@ -81,6 +96,7 @@ fun tap(room: Room, player: String, target: Target, at: Long): Step {
     if (!inClock || p == null || !p.connected || player !in round!!.members || player in round.answers) {
         return step(r, out)
     }
+    if (target is Target.Hook && round.order.getOrNull(target.index) == null) return step(r, out)
     r = takeTap(r, p, target, t, out) ?: return step(r, out)
     return step(settle(r, t, out), out)
 }
