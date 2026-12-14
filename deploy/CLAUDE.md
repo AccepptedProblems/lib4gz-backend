@@ -64,7 +64,12 @@ secrets. Run nothing here unless the owner asks for a deploy.
   `LIVE_JAVA_TOOL_OPTIONS` in `deploy-live.sh` and in `scripts/fisher-local.sh` (the value a
   local live process is given): a change to one is a change to both. Never move them into the
   `Dockerfile`.
-- `libforgzbe` runs at 512Mi. `libforgzbe-live` runs at 1 GiB and one CPU, the owner's
+- `deploy.sh` sets `libforgzbe` to 1Gi, the owner's decision; `scripts/fisher-local.sh` copies
+  that size as `-XX:MaxRAM=1g` for a local main process. The running service changes size only
+  when `deploy.sh` runs or with `gcloud run services update libforgzbe --memory 1Gi`; a push
+  leaves its size alone. Never give the main service 512Mi: at rest the server takes about
+  460 MiB, and at 512 MiB the platform killed it for memory 16 times in the week to 2026-12-13.
+- `libforgzbe-live` runs at 1 GiB and one CPU, the owner's
   decision; `scripts/fisher-local.sh` copies that size for a local run: its `--memory 1g`
   default for a live container and `-XX:MaxRAM=1g` for a live process of this machine. Never
   give the live service 512Mi: in a Linux container

@@ -188,10 +188,10 @@ LIVE_SETTINGS=(
   JAVA_TOOL_OPTIONS="$LIVE_JAVA_TOOL_OPTIONS"
   "${LIVE_ENV[@]+"${LIVE_ENV[@]}"}"
 )
-# A process of this machine is held to its service's size by flags (the main service runs at 512 MiB on Cloud Run;
-# the live service has 1 GiB, the owner's choice, set by deploy/deploy-live.sh; one CPU each); a container reads its
-# limits from its cgroup. Neither caps the CPU of a process.
-MAIN_JVM=(-XX:MaxRAM=512m -XX:ActiveProcessorCount=1)
+# A process of this machine is held to its service's size by flags (deploy/deploy.sh gives the main service 1 GiB
+# and deploy/deploy-live.sh the live one, the owner's choice; one CPU each); a container reads its limits from its
+# cgroup. Neither caps the CPU of a process.
+MAIN_JVM=(-XX:MaxRAM=1g -XX:ActiveProcessorCount=1)
 LIVE_JVM=(-XX:MaxRAM=1g -XX:ActiveProcessorCount=1)
 echo "fisher-local: live JAVA_TOOL_OPTIONS $LIVE_JAVA_TOOL_OPTIONS"
 

@@ -37,7 +37,7 @@ gcloud run deploy "$SERVICE_NAME" \
   --allow-unauthenticated \
   --set-secrets "SUPABASE_PROJECT_REF=SUPABASE_PROJECT_REF:latest,SUPABASE_DB_PASSWORD=SUPABASE_DB_PASSWORD:latest,JWT_SECRET_KEY=JWT_SECRET_KEY:latest,BREVO_API_KEY=BREVO_API_KEY:latest,GOOGLE_CLIENT_ID=GOOGLE_CLIENT_ID:latest" \
   --set-env-vars "MAIL_PROVIDER=${MAIL_PROVIDER:-brevo},MAIL_FROM_NAME=${MAIL_FROM_NAME:-Lib4GZ},MAIL_FROM_ADDRESS=${MAIL_FROM_ADDRESS:-no-reply@library4gz.com},FISHER_LIVE_URL=${FISHER_LIVE_URL}" \
-  --memory 512Mi \
+  --memory 1Gi \
   --scaling=auto \
   --min-instances 0 \
   --max-instances 3 \
