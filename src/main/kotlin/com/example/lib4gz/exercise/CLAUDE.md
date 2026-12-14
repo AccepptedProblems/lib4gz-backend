@@ -10,7 +10,7 @@ transitions live on `Submission`), `service/LessonSubmissionsService.kt`.
 
 - One submission per (exercise, student), enforced by a unique key. Saving answers is
   create-or-update and is what the student's autosave calls; it keeps one answer per
-  question.
+  question, and the database enforces that with a unique key on (submission, question).
 - Status goes DRAFT, then SUBMITTED, then APPROVED or NEEDS_REVISION. Approve and
   request-revision are allowed only from SUBMITTED; the check is on the entity and the
   service turns a refusal into a 400. Submit is allowed from any status.
@@ -25,6 +25,16 @@ transitions live on `Submission`), `service/LessonSubmissionsService.kt`.
   the same endpoint.
 - `listLessonExercises` and `LessonSubmissionsService` issue a fixed number of queries.
   Do not add a per-exercise or per-submission query inside them.
+- Saving answers runs in one transaction, and its number of SELECTs does not grow with the
+  number of answers. Its writes are not fixed: one INSERT per new answer (and for a new submission),
+  one UPDATE per answer whose text changed, none for an unchanged one. Do not add a
+  per-answer read.
+- Saving answers persists a new submission and new answers with `EntityManager.persist`,
+  never a repository `save`: `save` reads each row by id before inserting it. New answers
+  are persisted in question-id order. Changed answers are rows read in the same transaction
+  and are written by the commit, with no call.
+- One bad question refuses the whole save. A collision on either unique key surfaces at
+  commit and `GlobalExceptionHandler` answers 409; the service does not catch or retry it.
 - `Question` holds `exerciseId` as a plain id, not a relation.
 - An exercise delete hides its questions in the service, in the same transaction, before
   its own delete. The course, module and lesson deletes in `courses/` reach exercises and
@@ -43,9 +53,15 @@ transitions live on `Submission`), `service/LessonSubmissionsService.kt`.
   `QuestionService.getQuestionsByExercise`. The `expand=questions` reads return every
   question to every enrolled caller.
 - Saving answers does not check the status, so answers can still change after SUBMITTED or
-  APPROVED, and each such save bumps the SUBMISSION token.
+  APPROVED, and each such save that writes an answer bumps the SUBMISSION token.
 - Request-revision accepts feedback text and does not store it.
 
 ## Verify
 
-No tests cover this module.
+- `./gradlew test --tests "com.example.lib4gz.exercise.*"`.
+- `exercise/service/SubmissionServiceImplTest.kt` covers saving answers with mocked
+  repositories and entity manager: calls on them, what is persisted and in what order, and the
+  refusals. It counts calls, not SQL.
+- `exercise/repo/StudentAnswerDatabaseTest.kt` runs only inside the migration check: it proves the
+  one-answer key.
+- Nothing else here is tested.

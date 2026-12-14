@@ -181,7 +181,10 @@ enum class QuestionVisibility {
 }
 
 @Entity
-@Table(name = "student_answers")
+@Table(
+    name = "student_answers",
+    uniqueConstraints = [UniqueConstraint(columnNames = ["submission_id", "question_id"])]
+)
 data class StudentAnswer(
     @Id
     @Column(length = 50)

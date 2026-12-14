@@ -14,8 +14,10 @@ import com.example.lib4gz.exercise.repo.ExerciseRepo
 import com.example.lib4gz.exercise.repo.QuestionRepo
 import com.example.lib4gz.exercise.repo.StudentAnswerRepo
 import com.example.lib4gz.exercise.repo.SubmissionRepo
+import jakarta.persistence.EntityManager
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import reactor.core.scheduler.Schedulers
@@ -49,65 +51,66 @@ class SubmissionServiceImpl(
     private val userRepo: UserRepo,
     private val exerciseService: ExerciseService,
     private val enrollmentService: EnrollmentService,
-    private val submissionMapper: SubmissionMapper
+    private val submissionMapper: SubmissionMapper,
+    private val transactionTemplate: TransactionTemplate,
+    private val entityManager: EntityManager
 ) : SubmissionService {
 
     override fun createOrUpdateSubmission(exerciseId: String, userId: String, request: CreateSubmissionRequest): Mono<SubmissionResponse> {
         return Mono.fromCallable {
-            val exercise = exerciseRepo.findById(exerciseId).orElseThrow {
-                ResourceNotFoundException("Exercise not found with id: $exerciseId")
-            }
-
-            val courseId = exerciseService.getCourseIdByExercise(exerciseId)
-
-            // Only enrolled learners can create submissions
-            if (!enrollmentService.isEnrolledInCourse(courseId, userId)) {
-                throw UnauthorizedException("You must be enrolled in the course to submit")
-            }
-
-            val user = userRepo.findById(userId).orElseThrow {
-                ResourceNotFoundException("User not found with id: $userId")
-            }
-
-            // Find or create submission
-            var submission = submissionRepo.findByExercise_IdAndUser_Id(exerciseId, userId)
-
-            if (submission == null) {
-                submission = Submission(
-                    exercise = exercise,
-                    user = user,
-                    status = SubmissionStatus.DRAFT
-                )
-                submission = submissionRepo.save(submission)
-            }
-
-            // Update answers
-            for (answerRequest in request.answers) {
-                val question = questionRepo.findById(answerRequest.questionId).orElseThrow {
-                    ResourceNotFoundException("Question not found with id: ${answerRequest.questionId}")
+            // One transaction with a fixed number of reads. A save that collides with another on a
+            // unique key fails at commit and the handler answers 409; nothing here catches it.
+            val (submission, answers) = transactionTemplate.execute {
+                val exercise = exerciseRepo.findById(exerciseId).orElseThrow {
+                    ResourceNotFoundException("Exercise not found with id: $exerciseId")
                 }
 
-                // Verify question belongs to this exercise
-                if (question.exerciseId != exerciseId) {
-                    throw BadRequestException("Question ${answerRequest.questionId} does not belong to exercise $exerciseId")
+                val courseId = exerciseService.getCourseIdByExercise(exerciseId)
+
+                // Only enrolled learners can create submissions
+                if (!enrollmentService.isEnrolledInCourse(courseId, userId)) {
+                    throw UnauthorizedException("You must be enrolled in the course to submit")
                 }
 
-                var studentAnswer = studentAnswerRepo.findBySubmission_IdAndQuestion_Id(submission.id, answerRequest.questionId)
-
-                if (studentAnswer == null) {
-                    studentAnswer = StudentAnswer(
-                        question = question,
-                        submission = submission,
-                        answer = answerRequest.answer
-                    )
-                } else {
-                    studentAnswer.answer = answerRequest.answer
+                val user = userRepo.findById(userId).orElseThrow {
+                    ResourceNotFoundException("User not found with id: $userId")
                 }
 
-                studentAnswerRepo.save(studentAnswer)
-            }
+                // A question named twice keeps the later text.
+                val texts = request.answers.associate { it.questionId to it.answer }
+                val questions = questionRepo.findAllById(texts.keys).associateBy { it.id }
+                for (answerRequest in request.answers) {
+                    val question = questions[answerRequest.questionId]
+                        ?: throw ResourceNotFoundException("Question not found with id: ${answerRequest.questionId}")
+                    if (question.exerciseId != exerciseId) {
+                        throw BadRequestException("Question ${answerRequest.questionId} does not belong to exercise $exerciseId")
+                    }
+                }
 
-            buildSubmissionResponse(submission)
+                // New rows are persisted, not passed to a repository save: save reads each row by id first.
+                val found = submissionRepo.findByExercise_IdAndUser_Id(exerciseId, userId)
+                val submission = found
+                    ?: Submission(exercise = exercise, user = user, status = SubmissionStatus.DRAFT)
+                        .also { entityManager.persist(it) }
+
+                // Its questions come in the same read. Answers to deleted questions stay out, as in every read.
+                val existing = if (found == null) emptyList()
+                else studentAnswerRepo.findBySubmissionIdInOrderedFetchQuestion(listOf(submission.id))
+                // These rows are managed: a changed text is written by the commit, with no call here.
+                existing.filter { texts.containsKey(it.question.id) && it.answer != texts[it.question.id] }
+                    .forEach { it.answer = texts[it.question.id] }
+                // Created in question-id order, so two saves creating the same answers end in 409, not a deadlock.
+                val answered = existing.map { it.question.id }.toSet()
+                val created = texts.filterKeys { it !in answered }.toSortedMap().map { (questionId, text) ->
+                    StudentAnswer(question = questions.getValue(questionId), submission = submission, answer = text)
+                }
+                created.forEach { entityManager.persist(it) }
+                submission to (existing + created)
+            }!!
+
+            // After the commit, so a changed answer carries its new updatedAt.
+            val ordered = answers.sortedBy { it.question.orderIndex }
+            submissionMapper.toResponse(submission, ordered, ordered.associate { it.question.id to it.question })
         }.subscribeOn(Schedulers.boundedElastic())
     }
 
