@@ -49,6 +49,12 @@ data class StartQuestions(
 )
 
 /**
+ * A save's answer. [closedByHost] is read only for a REFUSED answer, in the same transaction as the refused
+ * update: true when the game's row says its host ended it with Close room over REST. Always false otherwise.
+ */
+data class SaveAnswer(val result: SaveResult, val closedByHost: Boolean = false)
+
+/**
  * The saves of the One owner rule, for the live server's room thread. Every call blocks on the database
  * and assumes no web request: the caller runs it off the room's thread.
  */
@@ -87,14 +93,15 @@ class FisherGameStore(
     /**
      * Writes one engine save: the game row, then every player row it carries, the host's benched row
      * included, in one transaction. The game row is written only while its counter is still [counter] and
-     * the game is unfinished; otherwise nothing is written and the answer is REFUSED. A database error
+     * the game is unfinished; otherwise nothing is written and the answer is REFUSED, with the row's
+     * `closed_by_host` read in the same transaction (a save that writes reads nothing more). A database error
      * writes nothing and answers FAILED. A save of an END or a CLOSE already written with the same counter
      * writes the same values again and answers OK, so a retry after a lost answer is safe.
      *
      * The START save also writes the game's copy of the questions: [startCopy], from the same
      * [questionsForStart] whose questions went to `askStart`. It must match the save's questions.
      */
-    fun save(gameId: String, counter: Int, save: Out.Save, startCopy: List<FisherGameQuestion>? = null): SaveResult {
+    fun save(gameId: String, counter: Int, save: Out.Save, startCopy: List<FisherGameQuestion>? = null): SaveAnswer {
         if (save.kind == SaveKind.START) {
             requireNotNull(startCopy) { "A START save needs the copy of the questions" }
             require(startCopy.map(::engineQuestion) == save.saved.questions) { "The copy is not the questions this game starts with" }
@@ -103,10 +110,25 @@ class FisherGameStore(
             transactionTemplate.execute { write(gameId, counter, save, startCopy) }!!
         } catch (e: DataAccessException) {
             log.error("Tangerine Fisher save {} ({}) of game {} failed", save.id, save.kind, gameId, e)
-            SaveResult.FAILED
+            SaveAnswer(SaveResult.FAILED)
         } catch (e: TransactionException) {
             log.error("Tangerine Fisher save {} ({}) of game {} failed", save.id, save.kind, gameId, e)
-            SaveResult.FAILED
+            SaveAnswer(SaveResult.FAILED)
+        }
+    }
+
+    /**
+     * Whether a room that took [gameId] over with [counter] still holds it: one read of the row by its key, no lock and
+     * no write. OK while the row's counter is still [counter]; REFUSED, with the row's `closed_by_host`, once a close,
+     * an expiry, a course delete or another server's takeover has raised it, or when the row is missing. A save of
+     * that room would be refused the same way. A database error is thrown: the room logs it and lets its people in.
+     */
+    fun check(gameId: String, counter: Int): SaveAnswer {
+        val row = jdbc.query(CHECK_GAME, MapSqlParameterSource("id", gameId)) { rs, _ -> rs.getInt(1) to rs.getBoolean(2) }.singleOrNull()
+        return when {
+            row == null -> SaveAnswer(SaveResult.REFUSED)
+            row.first != counter -> SaveAnswer(SaveResult.REFUSED, row.second)
+            else -> SaveAnswer(SaveResult.OK)
         }
     }
 
@@ -129,7 +151,7 @@ class FisherGameStore(
         StartQuestions(copy.map(::engineQuestion), copy)
     }!!
 
-    private fun write(gameId: String, counter: Int, save: Out.Save, startCopy: List<FisherGameQuestion>?): SaveResult {
+    private fun write(gameId: String, counter: Int, save: Out.Save, startCopy: List<FisherGameQuestion>?): SaveAnswer {
         val s = save.saved
         val game = MapSqlParameterSource()
             .addValue("id", gameId)
@@ -150,7 +172,8 @@ class FisherGameStore(
         }
         // The game row first: a close, a takeover or another save of this game waits on its lock, so the
         // player rows below are only ever written by the holder of the current counter.
-        val courseId = jdbc.query(sql, game) { rs, _ -> rs.getString(1) }.singleOrNull() ?: return SaveResult.REFUSED
+        val courseId = jdbc.query(sql, game) { rs, _ -> rs.getString(1) }.singleOrNull()
+            ?: return SaveAnswer(SaveResult.REFUSED, closedByHost(gameId))
         val now = clock.millis()
         val rows = (s.players + listOfNotNull(s.benched)).map { p ->
             MapSqlParameterSource()
@@ -168,8 +191,16 @@ class FisherGameStore(
                 .addValue("place", p.place, Types.INTEGER)
         }
         if (rows.isNotEmpty()) jdbc.batchUpdate(UPSERT_PLAYER, rows.toTypedArray())
-        return SaveResult.OK
+        return SaveAnswer(SaveResult.OK)
     }
+
+    /**
+     * The row's `closed_by_host`, read only after the update above wrote nothing, in its transaction. The update
+     * waited on any close that held the row's lock, and this new statement sees what that close committed. A
+     * missing row reads false.
+     */
+    private fun closedByHost(gameId: String): Boolean =
+        jdbc.query(CLOSED_BY_HOST, MapSqlParameterSource("id", gameId)) { rs, _ -> rs.getBoolean(1) }.singleOrNull() ?: false
 
     private fun saved(game: FisherGame, rows: List<FisherGamePlayer>): Saved {
         val playing = rows.filter { game.hostPlays || it.userId != game.hostId }
@@ -206,6 +237,12 @@ class FisherGameStore(
             "questions_done = :done, last_activity_at = :lastActivity, started_at = :startedAt, finished_at = :finishedAt, " +
             "ended_early = :endedEarly, fastest_user_id = :rainbow " +
             "WHERE id = :id AND server_counter = :counter AND (state IN ('LOBBY', 'RUNNING') OR state = :state) RETURNING course_id"
+
+        /** Read only for a refused save. */
+        const val CLOSED_BY_HOST = "SELECT closed_by_host FROM fisher_games WHERE id = :id"
+
+        /** A live room's check that its takeover still holds. */
+        const val CHECK_GAME = "SELECT server_counter, closed_by_host FROM fisher_games WHERE id = :id"
 
         /** A new row at a join; every later save writes the scores, the look and the place. Slot and join time stay. */
         const val UPSERT_PLAYER = "INSERT INTO fisher_game_players " +

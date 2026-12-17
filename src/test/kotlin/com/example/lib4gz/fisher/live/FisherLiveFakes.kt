@@ -8,6 +8,7 @@ import com.example.lib4gz.fisher.engine.SaveResult
 import com.example.lib4gz.fisher.engine.Saved
 import com.example.lib4gz.fisher.model.entity.FisherGameQuestion
 import com.example.lib4gz.fisher.model.entity.FisherQuestionKind
+import com.example.lib4gz.fisher.service.SaveAnswer
 import com.example.lib4gz.fisher.service.StartQuestions
 import com.example.lib4gz.fisher.service.TakenGame
 import com.fasterxml.jackson.databind.JsonNode
@@ -45,6 +46,8 @@ class FakeBackend : LiveBackend {
         val written = CopyOnWriteArrayList<Out.Save>()
         val attempts = CopyOnWriteArrayList<SaveKind>()
         @Volatile var refuseAll = false
+        /** The row's `closed_by_host`, as a refused save reads it. */
+        @Volatile var closedByHost = false
         @Volatile var throwOnce: SaveKind? = null
         val failEnds = AtomicInteger()
         @Volatile var holdEnd: CountDownLatch? = null
@@ -59,19 +62,32 @@ class FakeBackend : LiveBackend {
         val takeOvers = AtomicInteger()
         @Volatile var holdTakeOver: CountDownLatch? = null
         @Volatile var failTakeOverOnce = false
+        /** Every check of the row a room made, and a latch every check waits for while it is set. */
+        val checks = AtomicInteger()
+        @Volatile var holdChecks: CountDownLatch? = null
+        /** While above zero, each check counts one down and throws, as the store's read does on a database error. */
+        val failChecks = AtomicInteger()
 
         fun enter() = maxInFlight.accumulateAndGet(inFlight.incrementAndGet(), ::maxOf)
 
         fun leave() = inFlight.decrementAndGet()
     }
 
+    /** Each course's latest game. */
     val games = ConcurrentHashMap<String, FakeGame>()
+    /** Every game ever opened, by id: a room may still hold one its course has replaced. */
+    private val byIds = ConcurrentHashMap<String, FakeGame>()
+    private val opened = AtomicInteger()
     val names = ConcurrentHashMap<String, String>()
 
+    /** A new game of [courseId], its latest: a course whose game is over may open another, with a new id. */
     fun open(courseId: String, host: String, questions: List<Question>): FakeGame =
-        FakeGame("fgm_$courseId", courseId, host, questions, System.currentTimeMillis()).also { games[courseId] = it }
+        FakeGame("fgm_${courseId}_${opened.incrementAndGet()}", courseId, host, questions, System.currentTimeMillis()).also {
+            games[courseId] = it
+            byIds[it.id] = it
+        }
 
-    private fun byId(gameId: String) = games.values.first { it.id == gameId }
+    private fun byId(gameId: String) = byIds.getValue(gameId)
 
     override fun unfinishedGame(courseId: String): String? =
         games[courseId]?.takeIf { it.saved.state == GameState.LOBBY || it.saved.state == GameState.RUNNING }?.id
@@ -91,17 +107,43 @@ class FakeBackend : LiveBackend {
         }
     }
 
-    override fun save(gameId: String, counter: Int, save: Out.Save, startCopy: List<FisherGameQuestion>?): SaveResult {
+    override fun save(gameId: String, counter: Int, save: Out.Save, startCopy: List<FisherGameQuestion>?): SaveAnswer {
         val g = byId(gameId)
         g.enter()
         try {
             g.attempts += save.kind
             g.holdSaves?.await(20, TimeUnit.SECONDS)
-            return write(g, counter, save, startCopy)
+            val result = write(g, counter, save, startCopy)
+            // As the real store: the mark is read only for a refused save, under the same lock.
+            return if (result == SaveResult.REFUSED) SaveAnswer(result, synchronized(g) { g.closedByHost }) else SaveAnswer(result)
         } finally {
             g.leave()
         }
     }
+
+    /** As the real store: REFUSED, with the row's mark, once the counter moved; writes nothing. Counted in [FakeGame.checks]. */
+    override fun check(gameId: String, counter: Int): SaveAnswer {
+        val g = byId(gameId)
+        g.checks.incrementAndGet()
+        g.holdChecks?.await(20, TimeUnit.SECONDS)
+        if (g.failChecks.getAndUpdate { maxOf(0, it - 1) } > 0) throw IllegalStateException("A check that throws")
+        return synchronized(g) { if (counter != g.counter) SaveAnswer(SaveResult.REFUSED, g.closedByHost) else SaveAnswer(SaveResult.OK) }
+    }
+
+    /**
+     * The host's Close room over REST, as `FisherGameEnding.endNow` writes it: the game ends (a lobby closed, a
+     * started game finished early), its counter rises and its row is marked closed by the host.
+     */
+    fun closeByHost(g: FakeGame, at: Long) = synchronized(g) {
+        val s = g.saved
+        g.saved = if (s.state == GameState.LOBBY) s.copy(state = GameState.CLOSED, finishedAt = at)
+        else s.copy(state = GameState.FINISHED, finishedAt = at, endedEarly = true)
+        g.counter += 1
+        g.closedByHost = true
+    }
+
+    /** Another server takes the game over: its counter rises, the game goes on there, nothing is closed. */
+    fun takeOverElsewhere(g: FakeGame) = synchronized(g) { g.counter += 1 }
 
     private fun write(g: FakeGame, counter: Int, save: Out.Save, startCopy: List<FisherGameQuestion>?): SaveResult {
         if (save.kind == SaveKind.START) {
@@ -126,7 +168,10 @@ class FakeBackend : LiveBackend {
         }
     }
 
-    override fun startLook(userId: String, courseId: String): String = "tangerine"
+    /** Each person's start look, "tangerine" for anyone not named here. */
+    val startLooks = ConcurrentHashMap<String, String>()
+
+    override fun startLook(userId: String, courseId: String): String = startLooks[userId] ?: "tangerine"
 
     override fun shownNames(userIds: Collection<String>): Map<String, String> = userIds.associateWith { names[it] ?: "Name $it" }
 
@@ -143,7 +188,12 @@ class FakeBackend : LiveBackend {
  * sends is read back as JSON, the same text a socket would carry. [stallNextSend] makes the next send wait,
  * holding the room's thread that makes it, until the latch it returns is released.
  */
-class MemoryHandle(override val userId: String, override val courseId: String) : LiveHandle {
+class MemoryHandle(
+    override val userId: String,
+    override val courseId: String,
+    override val chooses: Boolean = false,
+    override val checks: Boolean = false
+) : LiveHandle {
     val inbox = LinkedBlockingQueue<JsonNode>()
     val seen = CopyOnWriteArrayList<JsonNode>()
     val closed = CompletableFuture<Int>()
@@ -283,8 +333,8 @@ class LiveClient(val user: String) {
         private val json = ObjectMapper()
         private val http: HttpClient = HttpClient.newHttpClient()
 
-        /** Opens a socket to [courseId]'s live address on [port] and signs in as [user]. */
-        fun connect(port: Int, courseId: String, user: String, key: String): LiveClient {
+        /** Opens a socket to [courseId]'s live address on [port] and signs in as [user]; [choose] goes in `auth` when given. */
+        fun connect(port: Int, courseId: String, user: String, key: String, choose: Boolean? = null): LiveClient {
             val client = LiveClient(user)
             val listener = object : WebSocket.Listener {
                 private val text = StringBuilder()
@@ -315,7 +365,8 @@ class LiveClient(val user: String) {
                 .connectTimeout(Duration.ofSeconds(10))
                 .buildAsync(URI("ws://localhost:$port/api/v1/courses/$courseId/games/tangerine-fisher/live"), listener)
                 .join()
-            client.send("""{"t":"auth","token":"${liveToken(user, key)}"}""")
+            val chooseField = choose?.let { ""","choose":$it""" }.orEmpty()
+            client.send("""{"t":"auth","token":"${liveToken(user, key)}"$chooseField}""")
             return client
         }
 

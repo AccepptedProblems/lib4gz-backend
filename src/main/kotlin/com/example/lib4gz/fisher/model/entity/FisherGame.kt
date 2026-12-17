@@ -73,7 +73,11 @@ data class FisherGame(
 
     /** The fastest right answer of the last question ended: the rainbow of the next one. */
     @Column(name = "fastest_user_id", length = 50)
-    var fastestUserId: String? = null
+    var fastestUserId: String? = null,
+
+    /** True only when the host's Close room over REST ended the game. Never set by expiry or a course delete. */
+    @Column(name = "closed_by_host", nullable = false)
+    var closedByHost: Boolean = false
 )
 
 enum class FisherGameState {

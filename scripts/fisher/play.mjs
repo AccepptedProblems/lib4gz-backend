@@ -5,8 +5,9 @@
 //   node play.mjs --manifest <manifest.json> [--rooms 30] [--workers 6] [--lobby-ms 30000] [--seed 1]
 //
 // Per room: the teacher opens a room over REST, connects and watches; 30 students read the open room over REST,
-// connect, pick a fish and tap at the limit (4 a second) through the lobby; the teacher starts; every student
-// answers every question by a plan drawn from a seeded random source, and taps at the limit through every break.
+// connect, pick a fish and tap at the limit (4 a second) through the lobby; the teacher starts; every student taps at
+// the limit through the start countdown, answers every question by a plan drawn from a seeded random source, and taps
+// at the limit through every break.
 // A few open a second connection, one of them in a break, a few drop and come back. The script keeps its own count of every score and checks it against every `reveal`, the
 // final `ended` and the ranking read over REST; any close it did not cause fails the run.
 //
@@ -52,12 +53,15 @@ const SPOTS_FOR = { 2: [1, 2], 3: [0, 1, 2], 4: [0, 1, 2, 3] };
 const TAP_MS = 250;            // the limit: 4 taps a second
 const SIGNING_IN = 8;          // connections a worker lets sign in at once; 6 workers stay under max-unsigned (50)
 const REVEAL_MS = 5000;        // the plan's reveal-ms: a reveal's nextAt is its question's end plus this
-const BREAK_MS = 5000;         // the plan's break-ms: a break starts at a reveal's nextAt and ends this much later
+const BREAK_MS = 10000;         // the plan's break-ms: a break starts at a reveal's nextAt and ends this much later
+const START_MS = 4000;         // the plan's start-ms: the start countdown, a break marked first before question 1
 const MISS_CAP = 200;          // mismatches kept per room and class; every one is counted
 // Hook taps with neither a swim nor a pong have an open-ended receive time, so nothing about them is checked. The
 // last good run had 0 of 6,601, and a run with a 5 s stall of the host 12 (0.18%). A server that withheld the pong
 // of every tap it dropped near the end would leave about 5% of the taps so: more than 0.5% fails the run.
 const UNDECIDABLE_MAX_SHARE = 0.005;
+/** One swim, whoever sends it: the server sends a fish's swim again, unchanged, at a hook question's open and a break's start. */
+const swimKey = (w) => `${w.at}|${w.from.x},${w.from.y}|${w.to.x},${w.to.y}`;
 const now = () => performance.timeOrigin + performance.now();
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 
@@ -687,7 +691,7 @@ class Room {
     this.lobbySwims = 0;
     this.breakTaps = 0;
     this.breakSwims = 0;
-    this.breaks = {};         // n -> the teacher's `break` before question n
+    this.breaks = {};         // n -> the teacher's `break` before question n, the start countdown before question 1
     this.qs = {};             // n -> the teacher's question message
     this.counts = {};         // n -> the largest `of` of a count
     this.clocks = {};         // n -> the net deadline of the question's last `clock`
@@ -701,7 +705,7 @@ class Room {
     this.students = spec.students.map((s, i) => ({
       ...s, i, rand: rng(seed * 100 + i + 1), conns: [], conn: null, look: null,
       member: new Set(), swims: {}, locked: {}, answers: {}, reveals: {}, ended: null, timers: [],
-      cur: 0, phase: 'lobby', blankFirst: {}, taps: {}, replacing: false, deferred: [],
+      cur: 0, phase: 'lobby', blankFirst: {}, taps: {}, replacing: false, deferred: [], seenSwims: new Set(),
       away: [],   // the script's drops, { from, to } here: from before the close is sent, to after the return's joined
     }));
     for (const s of this.students) {
@@ -752,6 +756,7 @@ class Room {
   onJoinedAgain(s, conn, joined) {
     s.conn = conn;
     const snap = joined.snapshot;
+    for (const w of snap.swims) if (w.player === s.id) s.seenSwims.add(swimKey(w));
     if (snap.question) {
       const q = snap.question;
       if ((snap.phase === 'lead-in' || snap.phase === 'question') && q.kind === 'choice') {
@@ -853,9 +858,14 @@ class Room {
   /**
    * A swim of [s]'s own fish to a hook, on [conn]: the echo of the first hook tap sent on [conn] whose pong has
    * not come. The room handles a connection's messages in order, so a tap's swim comes after the pong of the tap
-   * before it and before its own pong. A swim to a spot is the lobby's or the fish put back on its slot.
+   * before it and before its own pong. A swim to a spot is a tap of the lobby, a break or a lead-in. A swim seen
+   * before is the server sending the fish's swim again as it stands, at a hook question's open and a break's start:
+   * a fish that bit stays at its hook.
    */
   matchEcho(s, conn, m) {
+    const key = swimKey(m);
+    if (s.seenSwims.has(key)) return;
+    s.seenSwims.add(key);
     const hook = HOOKS.findIndex(([x, y]) => x === m.to.x && y === m.to.y);
     if (hook < 0) return;
     const rec = conn.awaiting[0];
@@ -923,7 +933,7 @@ class Room {
         this.endedMsg = { m, text };
         break;
       case 'break':
-        this.breaks[this.curN + 1] = m;
+        this.breaks[(this.curN ?? 0) + 1] = m;
         break;
       case 'refused':
       case 'paused':
@@ -1018,16 +1028,20 @@ class Room {
 
   /**
    * Every question but the first follows a break that began at the last reveal's nextAt, lasted BREAK_MS, and
-   * carried the rainbow and the slime this question carries; the first follows none.
+   * carried the rainbow and the slime this question carries; the first follows the start countdown, a break marked
+   * `first` with no rainbow and nobody slimed. No other break is marked.
    */
   checkBreak(q) {
     const b = this.breaks[q.n];
     if (q.n === 1) {
-      if (b) this.miss('break', 'a break before the first question');
+      if (!b) return this.miss('break', 'no start countdown before the first question');
+      if (b.first !== true || b.rainbow !== null || b.slimed.length) this.miss('break', `the start countdown is ${JSON.stringify(b)}`);
+      if (q.opensAt < b.until) this.miss('break', `question 1 opens at ${q.opensAt}, inside the start countdown to ${b.until}`);
       return;
     }
     const before = this.reveals[q.n - 1]?.m;
     if (!b) return this.miss('break', `no break before question ${q.n}`);
+    if ('first' in b) this.miss('break', `the break before question ${q.n} carries first`);
     if (!before || b.until !== before.nextAt + BREAK_MS) this.miss('break', `the break before question ${q.n} ends at ${b.until}, the reveal's nextAt is ${before?.nextAt}`);
     if (q.opensAt < b.until) this.miss('break', `question ${q.n} opens at ${q.opensAt}, inside the break to ${b.until}`);
     if (q.rainbow !== b.rainbow || JSON.stringify(q.slimed) !== JSON.stringify(b.slimed)) {
@@ -1402,12 +1416,12 @@ class Room {
     this.script();
     const done = new Promise((resolve) => { this.onEnded = resolve; });
     this.teacher.conn.send({ t: 'start' });
-    const limit = this.spec.questions.reduce((t, q) => t + 5000 + q.clockMs + REVEAL_MS + BREAK_MS, 0) + 60000;
+    const limit = this.spec.questions.reduce((t, q) => t + 5000 + q.clockMs + REVEAL_MS + BREAK_MS, START_MS) + 60000;
     await this.until('the game ends', limit, () => this.endedMsg && this.students.every((s) => s.ended !== null || !s.conn.open_));
     await sleep(500);   // the pongs of the last taps
     for (const n of Object.keys(this.reveals)) this.check(Number(n));
-    if (this.endedMsg && Object.keys(this.breaks).length !== this.spec.questions.length - 1) {
-      this.miss('break', `${Object.keys(this.breaks).length} breaks in ${this.spec.questions.length} questions`);
+    if (this.endedMsg && Object.keys(this.breaks).length !== this.spec.questions.length) {
+      this.miss('break', `${Object.keys(this.breaks).length} breaks, the start countdown included, in ${this.spec.questions.length} questions`);
     }
     await this.checkEnded(room.id);
     await this.until('every connection closed', 15000, () => [this.teacher, ...this.students].every((p) => p.conns.every((c) => c.closedWith !== null)));

@@ -154,9 +154,10 @@ class FisherGameServiceImpl(
                 if (game.hostId != userId) {
                     throw UnauthorizedException(NOT_HOST)
                 }
-                // A room that has already ended, by expiry or another close, is left as it is.
+                // A room that has already ended, by expiry or another close, is left as it is, its mark included:
+                // only this end, in this locked write, marks the row closed by the host.
                 val settled = fisherGameEnding.settleLocked(game, now)
-                if (settled.state in UNFINISHED) fisherGameEnding.endNow(settled, now)
+                if (settled.state in UNFINISHED) fisherGameEnding.endNow(settled, now, byHost = true)
             }
             Unit
         }.subscribeOn(Schedulers.boundedElastic()).then()

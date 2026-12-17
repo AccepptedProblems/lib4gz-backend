@@ -10,7 +10,8 @@ saved rows and expiry.
 - No Spring, no JPA, no thread, no timer, no system clock, no global random. Every time is a
   server millisecond passed in with the event; the random source is a parameter.
 - The engine holds no fixed number. `Rules` carries them, filled by the caller from
-  `application.fisher`; tests build it with the values of `application.yaml`.
+  `application.fisher` and, for the slots, the swim bounds and the places under a hook,
+  `FisherProperties.rules`; tests build it with the same values.
 - Event times must not go backwards: the caller stamps each event in the order it hands
   them over. An earlier time is read as the latest one seen (`Room.lastAt`), which every
   round and game event, a wake included, moves to its own time.
@@ -72,7 +73,8 @@ saved rows and expiry.
   clock change follows from it by `NetRound.deadline`.
 - `Out.Swam`, `Out.Locked` and `Out.Refused` name their player; `Opened`, `Count`, `Clock`
   and `Revealed` are for everyone. Who may receive a swim (the hidden phase) is the
-  caller's filter.
+  caller's filter. `Out.Swam.toAll` is set only on a hook result's swims (`questionEnded`);
+  `holdSwims` and `takeTap` never set it.
 - `openHook` and `openNet` first settle what fell due, then throw while a question is still
   open or no player is connected. A `Game` waits before the lead-in instead.
 
@@ -85,44 +87,84 @@ saved rows and expiry.
 - The engine never saves. `Out.Save` carries the whole game row and every counting player
   row; the caller answers each with `saveDone`, in the order asked. A REFUSED answer to any
   save stops the game (`Out.Stop`), and every later event is ignored. FAILED matters only for
-  the Start save; other saves are not retried by the engine.
+  the Start save; other saves are not retried by the engine. So a failed JOIN save leaves the
+  player in memory with no row until the next save, which writes every player row.
 - Start is two halves: `askStart` asks for the Start save, and the game starts at that
-  save's OK, its first lead-in at the OK's time. Until the answer the lobby takes no new
-  person, no look, no mode and no second Start. FAILED gives the lobby back and tells the
-  host.
+  save's OK with the start countdown: a break of `startMs` from the OK's time (the later of
+  it and the latest time seen), sent as `Out.Break` with `first` true, no rainbow and nobody
+  slimed. It is a break in every other respect, its end included. Until the answer the lobby
+  takes no look, no mode and no second Start, and turns a new person away with `STARTING`.
+  FAILED gives the lobby back and tells the host. An answer after the lobby closed changes nothing. A game rebuilt during
+  its countdown is `RUNNING` with `done` 0 and plays no countdown and no break: it gets the
+  restart wait, `restartWaitMs` from the first player's return (Resume lifts it sooner), then
+  question 1 opens with its lead-in, or the game waits for a player if none is connected.
+- Joining late: a new person in a `RUNNING` game gets a row with the next slot, connected, 0
+  points and the look given, a JOIN save and a roster, then what a return does (`emptySince`
+  cleared, the wait for a player lifted with `Resumed` and the next question, a restart wait
+  given its `until`; a Pause's wait stays). The open question's members stay those connected
+  at its open: a newcomer's tap or answer is dropped or refused (`NOT_MEMBER`), its count,
+  deadline and net target do not change, and its reveal line is no answer, which in a hook
+  question slimes the newcomer for the next one. A newcomer during a reveal has no line in
+  it. `joinsLate` says whether an arriving person would be such a newcomer (running, no row,
+  not the host, a free slot); `join` still decides.
 - `lastActivity` moves at Start (the ask's time), at each question's end, when a pause takes
   effect, when a pause or the restart wait lifts (by itself or at Resume), and at the end.
   Join, look and mode saves keep it, and so does a return that ends the wait for a player.
 - After every reveal but the last a break of `breakMs` runs (`Game.rest`, sent as
   `Out.Break`), then a Pause held takes effect, or the next question opens, or the game waits
-  for a player. Its start puts every fish on its slot with no `Out.Swam`: the `Out.Break` says
-  so. Its rainbow and slime are the next question's. `reveal.nextAt` is still the reveal's
-  end, the break's start. A break is never saved. End and the empty end end the game in one.
-- Opening a hook question puts every fish on its slot. A tap outside the swim bounds is
-  clamped to them.
-- `gameTap` holds the rules of which taps are taken: a spot from a connected player in the lobby, a break, a
-  lead-in of either kind or an open net question goes through `takeTap` alone (the clamp and
-  the limit, no member or answer check); in an open hook question's clock, the round's `tap`,
-  which alone takes a hook. Nothing in a reveal, a pause or a wait. The limit's second runs on
-  across phases.
-- A Pause during a question, a reveal or a break takes effect when the break ends. A reveal sent
-  while a Pause is held has `nextAt` null, as has the last question's; one sent before keeps
-  it, but the snapshot's reveal drops it while a Pause is held. During the wait for a player it takes
-  effect at once. Resume takes back a Pause not yet in effect.
+  for a player. Its rainbow and slime are the next question's. `reveal.nextAt` is still the
+  reveal's end, the break's start. A break, the countdown included, is never saved. End and
+  the empty end end the game in one.
+- No fish is ever put back on its slot. A break's start (after its `Out.Break`), a hook
+  question's open and a hook question's result (right after its `Out.Revealed`) go through
+  `holdSwims`: every swim is kept with its start, ends and time, so a fish still swimming swims
+  on, and one `Out.Swam` per player carries it again. A kept swim no longer aims at a hook, so a
+  fish that swims to a hook in one question never bites in the next unless its player taps
+  there. A player with no swim yet gets a stand-still at their slot from that moment. Swims are
+  not saved: after a rebuild every fish stands on its slot until it swims. A net question's open
+  and its result send no swim. A tap outside the swim bounds is clamped to them.
+- At a hook question's end (`endHook`) each fish that bit, a fish in flight that bites at the
+  end included, gets a swim to its place from where it is at the question's end
+  (`positionAt` of its swim; the hook's point once it had arrived), starting at that end
+  (`Reveal.endedAt`, `revealMs` before the reveal's planned end: the break's start, or the end of the
+  game after the last question), aimed
+  at no hook, with the seq of the swim that bit (`tapSeq` does not move). A fish
+  that did not bite keeps its swim. `placesUnder` gives the places: the fish of one hook ordered
+  by streak before this result, longest first, then by id; rows of
+  `max(Rules.places.perRow, ceil(n / maxRows))` (3, and at most 8 rows), `dx` 76 apart on a row
+  centred on the hook's x (the last row too), the first row `below` 70 under the hook's y, rows
+  `dy` 58 apart; each place clamped to the swim bounds. With the hooks of `application.yaml`
+  no two places of one result share a point.
+- `HookRound.held` is every player's swim as `holdSwims` produced it at the open, fixed then. No
+  tap of the question reaches it: the lead-in's taps come after the open and a hook is taken
+  only from the clock's start. A player who joined after the open has none.
+- `gameTap` holds the rules of which taps are taken: a spot from a connected player in the
+  lobby, a break (the countdown included), a lead-in of either kind or an open net question goes
+  through `takeTap` alone (the clamp and the limit, no member or answer check); in an open hook
+  question's clock, the round's `tap`, which alone takes a hook. Nothing in a reveal, a pause or
+  a wait. The limit's second runs on across phases.
+- A Pause during a question, a reveal, a break or the countdown takes effect when that break
+  ends. A reveal sent while a Pause is held has `nextAt` null, as has the last question's; one
+  sent before keeps it, but the snapshot's reveal drops it while a Pause is held. During the
+  wait for a player it takes effect at once. Resume takes back a Pause not yet in effect.
 - `Wait.until` is null while no time is known: the wait for a player, and the wait after a
   restart before the first player's return. A wait that lifts with no player connected
   becomes the wait for a player, with no `Resumed`.
 - The asker of a hook question is the number of hook questions before it, mod 4, even when that
   angler's spot is unused; a net question's is 3.
 - `emptySince` is set when the last player leaves a running game, at a rebuild, and at
-  Start with nobody connected. `emptyEndMs` after it the game ends early whatever its phase.
+  the Start save's OK with nobody connected. `emptyEndMs` after it the game ends early
+  whatever its phase.
   An End or an empty end leaves the open question unscored.
 - The hook orders are drawn at `askStart` and again at `rebuild`, never saved.
 - A taken-over connection is a `join` of a person already connected, which changes nothing:
   the caller calls `leave` only for a person's current connection.
 - A live lobby closes itself at `openedAt + lobbyExpiryMs`. A started game's expiry is
   decided only by `expiry`, from stored times, for the REST side.
-- `snapshot` does not move time: call `wakeGame` first. It is unfiltered.
+- `snapshot` does not move time: call `wakeGame` first. It is unfiltered but for
+  `Snapshot.member`, the reader's own: false only while the snapshot holds a question (its
+  lead-in, clock or reveal) and the reader is a player not among its members. A break, a
+  pause or a wait holds no question.
 - `rebuild` takes `Saved.done` as the next question's index and every player disconnected.
   Only `LOBBY` and `RUNNING` games are rebuilt. One with no question left gets a restart wait
   that lifts at the first wake and ends the game. A game with no question left always ends

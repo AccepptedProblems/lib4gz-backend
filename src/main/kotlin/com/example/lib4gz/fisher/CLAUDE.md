@@ -6,8 +6,8 @@ player of a room (`fisher_game_players`). Quizzes and rooms are served over REST
 (`FisherQuizService`, `FisherGameService`); `FisherGameStore` holds the saves a live server
 makes, called by the rooms of `live/` through `LiveBackend`. `engine/` holds a room's rules as
 pure functions; its own `CLAUDE.md` has its rules. `application.fisher` binds to `FisherProperties`, whose `rules` is
-the one place the engine's numbers are made, the slot formula and the swim bounds
-included.
+the one place the engine's numbers are made, the slot formula, the swim bounds and the
+places under a hook included.
 
 Kept in both repositories: `../contracts/tangerine-fisher.md`, a path from this repository's
 root. Read it before changing a number, an id, a limit, a message or the slug here.
@@ -82,7 +82,12 @@ root. Read it before changing a number, an id, a limit, a message or the slug he
   `openedAt + lobby-expiry-ms`, an expired started game at `lastActivityAt + game-expiry-ms`.
   A game whose END save never arrived stays `RUNNING` and is finished early this way.
 - A course delete ends the course's unfinished game as its host's close would, after hiding
-  its quizzes.
+  its quizzes, but leaves `closed_by_host` false.
+- `fisher_games.closed_by_host` is true only when the host's Close room over REST ended the
+  game: `closeRoom` passes `byHost = true` to `FisherGameEnding.endNow`, which sets it in the
+  same locked, flushed write as the end. Expiry and a course delete leave it false, and a game
+  already over (expired, or closed before) keeps the mark it has. The live server reads it only
+  for a refused save, to word the 4003.
 - A game ended outside the live server is ranked from its saved points with the engine's
   `finalPlaces`. A ranking, the finished list's count and every place leave out the host's
   row while `host_plays` is false: no column marks it, so it is found as the host's own
@@ -90,8 +95,12 @@ root. Read it before changing a number, an id, a limit, a message or the slug he
 - `server_counter` is a plain column, not a JPA `@Version`. A save is
   `FisherGameStore.save`: one conditional update of the game row (same counter, and an
   unfinished state or the save's own state, so a retried END or CLOSE is OK), then an upsert
-  of every player row it carries. No row updated is REFUSED and nothing else is written; a
-  database error is FAILED. Nothing keys on an engine save id: they restart at a rebuild.
+  of every player row it carries. No row updated is REFUSED and nothing else is written; the
+  REFUSED answer (`SaveAnswer`) also carries the row's `closed_by_host`, read in the same
+  transaction, and a save that writes reads nothing more. A database error is FAILED. Nothing keys on an engine save id: they restart at a rebuild.
+- `FisherGameStore.check` is a live room's read of its row by key, no lock, no write: REFUSED (with the row's
+  `closed_by_host`) exactly when the counter is no longer the room's, as that room's next save would be. A database
+  error is thrown, not FAILED.
 - `takeOver` runs the expiry rule before it takes a game, and refuses one that is over:
   `rebuild` checks no expiry.
 - The START save writes `fisher_games.questions` from `questionsForStart`'s copy, which keeps
@@ -104,8 +113,9 @@ root. Read it before changing a number, an id, a limit, a message or the slug he
   game, the same server included) and by `FisherGameEnding.finishEarly`, not by a close.
 - The numbers of `application.fisher` (sea, swim speed, hooks, tap limit, timings, caps) are
   held in `application.yaml`, and `FisherSettingsFileTest` pins them. The sea and the hooks
-  reach the browser in `joined`. The swim bounds and the slots are worked out in
-  `FisherProperties.rules`, the bounds' maximum from the sea size.
+  reach the browser in `joined`. The swim bounds, the slots and the places under a hook are
+  worked out in `FisherProperties.rules`, the bounds' maximum from the sea size; none is a
+  setting.
 - A live server's address is `<live.url>/api/v1/courses/{courseId}/games/tangerine-fisher/live`,
   one connection per person per course's room. A REST address sent to the live server is a 404.
 - `FisherServerName` is a random id made at boot, never a setting.
@@ -138,9 +148,14 @@ the `FisherLiveRooms` seam.
 - The live path is a permitted endpoint in `security.json`: the token travels in the first
   message, `auth`, never in a header, a cookie or the address. The origins allowed are
   `security.json`'s cors list, read there.
-- Message names and close codes live in `LiveProtocol` alone: 4001 to 4008, and
-  1001 (silent or fallen behind), 1011 (a server error) and 1013 (the cap on connections not
-  signed in, found at open). A browser sees a refused handshake (503, or 403 for an origin off
+- `auth` may carry `choose`: anything but a boolean is 4008, checked before the token. True
+  says the page can show the fish screen, and reaches the rooms as `LiveHandle.chooses`.
+- `auth` may carry `check`, under the same rule: true (`LiveHandle.checks`) is the host's page after its Close
+  room over REST, a check connection, not a person arriving.
+- Message names, close codes and the one close reason the web app compares (`HOST_CLOSED`)
+  live in `LiveProtocol` alone: 4001 to 4008, and
+  1000 (a check connection's close, `CHECKED`), 1001 (silent or fallen behind), 1011 (a server error) and 1013
+  (the cap on connections not signed in, found at open). A browser sees a refused handshake (503, or 403 for an origin off
   the list) as 1006.
 - The token is checked once, at sign-in, by the two `JwtProvider` calls `JwtAuthFilter` makes,
   `validateToken` then `getUserIdFromToken`. It skips the filter's `loadUserByUsername`: no
@@ -183,7 +198,7 @@ the `FisherLiveRooms` seam.
   in the order posted, on `LiveRooms.ROOM_THREADS` threads shared by every room. Nothing on it
   blocks. Every `LiveBackend` call runs off it and comes back as a task: the reads (the
   course's unfinished game and `takeOver`, a person's name and start look,
-  `questionsForStart`) on `BLOCKING_THREADS`, the saves on `SAVE_THREADS`. Both pools and the
+  `questionsForStart`, `check`) on `BLOCKING_THREADS`, the saves on `SAVE_THREADS`. Both pools and the
   enrolment check share the server's one database pool. `LiveRoom`'s fields are touched on its
   thread alone, and a value a read off it needs (the quiz id at Start) is passed in; `connected`,
   `received` and `closed` only post.
@@ -208,6 +223,22 @@ the `FisherLiveRooms` seam.
 - A room takes its game over and `rebuild`s it once, when its first person arrives, a fresh
   lobby included. One room holds one game for its whole life, so every save answer belongs
   to the game that asked.
+- The check rule: nobody joins on a row the room has not read since they came. Every arrival (a
+  connection, an `enter`, a check connection) takes the next number of the room's count and joins
+  only once a read of the row begun after it has answered OK: the load's `takeOver` for those
+  counted when it began, else `LiveBackend.check`. One check at a time per room; those who come
+  during it share the next. A REFUSED check stops the room as a refused save does (4003, its reason by
+  the same mark). A check that fails lets those it covered join unread, with one warning, and the next arrival
+  reads again. A check still out after `LiveRooms.CHECK_WAIT_MS` lets everyone waiting, and everyone who comes
+  before it answers, join unread, with one warning; its answer, when it comes, still stops the room if REFUSED.
+  Nothing else bounds the read: the database pool has no query timeout.
+- The host's check after a close stops a running room at once only when it reaches the live process that holds the
+  room, which the live service's one-instance cap gives today; during a rollout, or with more instances, that room
+  stops at its next save or its next arrival instead.
+- A check connection makes no room and joins nothing: with no room of its course in memory it is closed
+  at once with 1000, else the room counts it, checks, and closes it with 1000 once answered (or at the
+  room's stop or retire). The registry keeps it out of `assigned`, so its messages and its close reach no
+  room.
 - Saves run one at a time per room, in the engine's order, with `takeOver`'s counter. Saves
   waiting together are written once, as the last of them, and each is answered with that
   result. A START save is never folded with another and carries the copy from the same
@@ -215,7 +246,10 @@ the `FisherLiveRooms` seam.
   FAILED END or CLOSE is tried again after each pause of `LiveRooms.SAVE_RETRY_MS`, then
   given up with an error: the game is left to the expiry rule.
 - A REFUSED save makes the engine say Stop: every connection of the room closes with 4003 and
-  the room leaves memory. After the END save every connection closes with 4004 "This game has
+  the room leaves memory. The reason is `LiveProtocol.HOST_CLOSED` when that refused answer
+  carried the host's mark, else "The room closed.", to players, choosing people and the host
+  alike; the engine knows nothing of it. A reconnect to a room that has left and the grace close
+  always say "The room closed.". After the END save every connection closes with 4004 "This game has
   ended.", after a lobby's CLOSE save with 4003. Until the room leaves, a player or the host
   who comes back gets `joined` and `ended` before that 4004.
 - A room leaves memory at once after Stop, when its course has no unfinished game, and when its
@@ -227,16 +261,45 @@ the `FisherLiveRooms` seam.
 - One person, two connections: the room keeps each person's newest connection and closes the
   older with 4002. Only the newest gets messages, and only its close calls the engine's
   `leave`.
+- A connection is JOINING (waiting for the game, its check, the name and the start look), CHOOSING, IN or
+  OUT. A newcomer the engine's `joinsLate` admits, whose `auth` carried `choose: true`, is sent
+  `choose` with their start look in place of `joined` and is CHOOSING: no player, sent nothing
+  but `pong`, every message but `enter` dropped, its close no `leave`. `enter` is taken only
+  while CHOOSING and dropped in every other state, never kept for later; its look, or the
+  start look for an id that is no fish, then joins through the engine's `join` like anyone,
+  so a full room, a Start in flight or a game over is found at `enter`. Without `choose: true`
+  a newcomer of a running game joins at once with the start look; a returning player and the
+  host always do. A room with no free slot turns a newcomer away at once, `choose` or not.
+- A CHOOSING connection gets no `ended`: it closes with the room's closes (4004 after the END
+  save, 4003 at Stop), and an `enter` once the game is over closes it with 4004 "This game has
+  ended.". While a Start save is in flight a newcomer is closed with 4004 "The game is
+  starting.".
 - A reveal line's `hook` comes from the room's `bitten`, filled from each `Out.Locked` of the
   question and emptied at the next `Out.Opened`, never from the engine's state after the step,
   which may already hold the next question.
-- `HiddenPhase.maySee` is the one home of the hidden-phase rule: every live `swim` and the snapshot of
-  `joined` go through it, judged against the game after the step.
+- `HiddenPhase` is the one home of the hidden-phase rule: every live `swim` goes through
+  `HiddenPhase.receives` and the snapshot of `joined` through `maySee`, judged against the game
+  after the step. A swim marked `Out.Swam.toAll` (a hook result's, set only by the engine's
+  `questionEnded`) goes to everyone IN, also when its step runs on into the next hook question's
+  open; any other swim by `maySee`. Where a swim sits in a step's output decides nothing. So the
+  swims sent again at a hook question's open reach their own player and a watching host only, and
+  those after a break's `break` reach everyone, unless the same step already opened a hook
+  question. The mark is not on the wire.
+- While a hook question is open, `HiddenPhase.filter` gives a snapshot's reader who may not see
+  another fish that fish's swim from `HookRound.held` (as held at the open), and leaves out a fish
+  with none held (joined after the open). The reader's own fish, and every fish for a watching host,
+  as it stands. No other player's live `swim` goes out while the question is open.
 - A choice's `options`, in `question` and in the snapshot of `joined`, keep four places in hook
   order, JSON `null` at a hook spot the question does not use: the web app reads an option by its
   spot's index.
 - Every server message's fields are built in `LiveMessages` alone. The shapes the engine does
   not check are checked in `LiveRooms.command`: a wrong one closes with 4008.
+- The `question` in the snapshot of `joined` carries `member: false` when its reader is a player
+  who is not a member of that question (a newcomer, or a player not connected when it opened),
+  and no `member` field otherwise, a watching host included. The live `question` never has one.
+- `break` carries `first: true` for the start countdown only, in the message and in the
+  snapshot, and no `first` otherwise, never `false`: a page that knows no such field reads an
+  ordinary break.
 - `ping` goes through the room's queue, so its `pong` comes after every message the room sent
   that connection before it.
 - A person's shown name and start look are read once per room, at their first join; the

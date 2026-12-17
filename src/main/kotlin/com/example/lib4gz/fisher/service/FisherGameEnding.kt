@@ -43,10 +43,14 @@ class FisherGameEnding(
         Expiry.FINISH_EARLY -> finishEarly(game, game.lastActivityAt + rules.gameExpiryMs)
     }
 
-    /** The Close over REST row on [game], locked by this transaction: a lobby closes, a started game finishes early. */
-    fun endNow(game: FisherGame, now: Long): FisherGame = when (game.state) {
-        FisherGameState.LOBBY -> close(game, now)
-        FisherGameState.RUNNING -> finishEarly(game, now)
+    /**
+     * The Close over REST row on [game], locked by this transaction: a lobby closes, a started game finishes early.
+     * [byHost] marks the row `closed_by_host` in the same write: true for the host's Close room alone. A game
+     * already over is left as it is, its mark included.
+     */
+    fun endNow(game: FisherGame, now: Long, byHost: Boolean = false): FisherGame = when (game.state) {
+        FisherGameState.LOBBY -> close(game, now, byHost)
+        FisherGameState.RUNNING -> finishEarly(game, now, byHost)
         FisherGameState.FINISHED, FisherGameState.CLOSED -> game
     }
 
@@ -59,20 +63,24 @@ class FisherGameEnding(
             .map { settleLocked(it, now) }
             .any { it.state in UNFINISHED }
 
-    /** A course delete ends the course's unfinished game as its host's close would, after the course's quizzes are hidden. */
+    /**
+     * A course delete ends the course's unfinished game as its host's close would, after the course's quizzes are
+     * hidden, but with no host's mark: the host closed nothing.
+     */
     fun endCourse(courseId: String, now: Long) {
         fisherGameRepo.lockByCourseIdAndStateIn(courseId, UNFINISHED).forEach { endNow(it, now) }
     }
 
-    private fun close(game: FisherGame, at: Long): FisherGame {
+    private fun close(game: FisherGame, at: Long, byHost: Boolean = false): FisherGame {
         game.state = FisherGameState.CLOSED
         game.finishedAt = at
+        game.closedByHost = byHost
         game.serverCounter += 1
         return fisherGameRepo.saveAndFlush(game)
     }
 
     /** Finished early and ranked from the saved points. The host's row ranks only while the host plays. */
-    private fun finishEarly(game: FisherGame, at: Long): FisherGame {
+    private fun finishEarly(game: FisherGame, at: Long, byHost: Boolean = false): FisherGame {
         val rows = fisherGamePlayerRepo.findByGameIdOrderBySlotAsc(game.id)
         val ranked = rows.filter { game.hostPlays || it.userId != game.hostId }
         val places = finalPlaces(ranked.map { SavedPlayer(it.userId, it.look, it.slot, it.points, it.streak, it.rightMs, it.slimed) })
@@ -81,6 +89,7 @@ class FisherGameEnding(
         game.state = FisherGameState.FINISHED
         game.endedEarly = true
         game.finishedAt = at
+        game.closedByHost = byHost
         game.lastActivityAt = maxOf(game.lastActivityAt, at)
         game.serverCounter += 1
         return fisherGameRepo.saveAndFlush(game)

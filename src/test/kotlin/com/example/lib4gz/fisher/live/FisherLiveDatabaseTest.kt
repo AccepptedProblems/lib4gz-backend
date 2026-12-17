@@ -33,8 +33,8 @@ private const val DB_TEST_KEY = "BwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCk
 /**
  * The live server over real sockets with the real store against Postgres. Runs only inside the migration check,
  * and only when the resolved datasource is on localhost: it writes rows. The live server answers no REST call, so
- * the REST ranking is read through [FisherGameService.ranking], the call its controller makes. Lead-in, reveal and
- * break last 300 ms, the wait after a restart 500 ms.
+ * the REST ranking is read through [FisherGameService.ranking], the call its controller makes. Lead-in, reveal,
+ * break and start countdown last 300 ms, the wait after a restart 500 ms.
  */
 @EnabledIfEnvironmentVariable(named = "MIGRATION_CHECK", matches = "true")
 @Import(MigrationCheckGuard::class)
@@ -50,6 +50,7 @@ private const val DB_TEST_KEY = "BwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCk
         "application.fisher.lead-in-ms=300",
         "application.fisher.reveal-ms=300",
         "application.fisher.break-ms=300",
+        "application.fisher.start-ms=300",
         "application.fisher.restart-wait-ms=500",
     ]
 )
@@ -197,6 +198,8 @@ class FisherLiveDatabaseTest {
         // The old server's next save names the old counter: refused, and its connections close with 4003.
         host.send("""{"t":"resume"}""")
         (players + host).forEach { assertThat(it.closeCode()).isEqualTo(LiveProtocol.ROOM_CLOSED) }
+        // A takeover closes nothing: the row is not marked, and the reason is not the host's sentence.
+        (players + host).forEach { assertThat(it.closeReason).isEqualTo("The room closed.") }
 
         awaitTrue("question 2's clock") { clock.now() >= q2["opensAt"].asLong() }
         back.zip(listOf("blue", "blue", "red")).forEach { (h, text) -> h.say("""{"t":"answer","text":"$text"}""", rooms) }

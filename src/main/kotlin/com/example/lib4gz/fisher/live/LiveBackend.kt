@@ -2,10 +2,10 @@ package com.example.lib4gz.fisher.live
 
 import com.example.lib4gz.auth.repo.UserRepo
 import com.example.lib4gz.fisher.engine.Out
-import com.example.lib4gz.fisher.engine.SaveResult
 import com.example.lib4gz.fisher.model.entity.FisherGameQuestion
 import com.example.lib4gz.fisher.repo.FisherGameRepo
 import com.example.lib4gz.fisher.service.FisherGameStore
+import com.example.lib4gz.fisher.service.SaveAnswer
 import com.example.lib4gz.fisher.service.StartQuestions
 import com.example.lib4gz.fisher.service.TakenGame
 import com.example.lib4gz.fisher.service.UNFINISHED
@@ -22,7 +22,15 @@ interface LiveBackend {
 
     fun takeOver(gameId: String, at: Long): TakenGame?
 
-    fun save(gameId: String, counter: Int, save: Out.Save, startCopy: List<FisherGameQuestion>?): SaveResult
+    /** A REFUSED answer also says whether the game's row was closed by its host over REST. */
+    fun save(gameId: String, counter: Int, save: Out.Save, startCopy: List<FisherGameQuestion>?): SaveAnswer
+
+    /**
+     * Whether the room that took [gameId] over with [counter] still holds it: REFUSED, with the row's host mark, as a
+     * save would be, once the counter has moved (an end over REST, or a takeover by another server). Writes nothing.
+     * Throws on a database error; the room then lets in the people waiting for it.
+     */
+    fun check(gameId: String, counter: Int): SaveAnswer
 
     fun startLook(userId: String, courseId: String): String
 
@@ -44,8 +52,10 @@ class StoreBackend(
 
     override fun takeOver(gameId: String, at: Long): TakenGame? = store.takeOver(gameId, at)
 
-    override fun save(gameId: String, counter: Int, save: Out.Save, startCopy: List<FisherGameQuestion>?): SaveResult =
+    override fun save(gameId: String, counter: Int, save: Out.Save, startCopy: List<FisherGameQuestion>?): SaveAnswer =
         store.save(gameId, counter, save, startCopy)
+
+    override fun check(gameId: String, counter: Int): SaveAnswer = store.check(gameId, counter)
 
     override fun startLook(userId: String, courseId: String): String = store.startLook(userId, courseId)
 

@@ -27,6 +27,15 @@ interface LiveHandle {
     val userId: String
     val courseId: String
 
+    /** The `auth` carried `choose: true`: the page can show the fish screen. Fixed at sign-in. */
+    val chooses: Boolean get() = false
+
+    /**
+     * The `auth` carried `check: true`: not a person arriving but the host's page asking, after its Close room over REST,
+     * that the course's room read its game row again. Joins nothing and makes no room. Fixed at sign-in.
+     */
+    val checks: Boolean get() = false
+
     /**
      * Queues [text] to be sent. False when the connection is closing, or was just dropped because its
      * queue grew past its limit.

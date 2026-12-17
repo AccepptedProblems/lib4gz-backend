@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test
 import org.mockito.AdditionalAnswers.returnsFirstArg
 import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.ArgumentMatchers.anyString
+import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
@@ -50,7 +51,7 @@ private const val MINUTE = 60_000L
 /** The settings of `application.yaml`, built by hand; [url] is `live.url`. */
 internal fun fisherProperties(url: String = "wss://live.example") = FisherProperties(
     live = FisherProperties.Live(enabled = false, url = url),
-    maxRooms = 30, maxPlayers = 30, leadInMs = 5000, revealMs = 5000, breakMs = 5000, pauseMaxMs = 300_000, emptyEndMs = 300_000,
+    maxRooms = 30, maxPlayers = 30, leadInMs = 5000, revealMs = 5000, breakMs = 10_000, startMs = 4000, pauseMaxMs = 300_000, emptyEndMs = 300_000,
     restartWaitMs = 20_000, lobbyExpiryMs = 1_800_000, gameExpiryMs = 900_000,
     sea = FisherProperties.Sea(1600, 900), swimSpeed = 600.0,
     hooks = listOf(260.0, 620.0, 980.0, 1340.0).map { FisherProperties.Hook(it, 330.0) },
@@ -390,6 +391,70 @@ class FisherGameServiceTest {
             assertEquals(4, over.serverCounter)
         }
         verify(fisherGameRepo, never()).saveAndFlush(anyValue<FisherGame>())
+    }
+
+    @Test
+    fun `the host's close marks a lobby and a running game as closed by the host, in the end's own write`() {
+        var markedAtFlush: Boolean? = null
+        doAnswer { (it.arguments[0] as FisherGame).also { g -> markedAtFlush = g.closedByHost } }
+            .`when`(fisherGameRepo).saveAndFlush(anyValue<FisherGame>())
+        `when`(fisherGamePlayerRepo.findByGameIdOrderBySlotAsc("fgm_1")).thenReturn(emptyList())
+        for (state in listOf(FisherGameState.LOBBY, FisherGameState.RUNNING)) {
+            val room = game(state = state)
+            closable(room)
+            markedAtFlush = null
+
+            service.closeRoom(course, "fgm_1", host).block()
+
+            assertTrue(room.closedByHost, "$state")
+            assertEquals(true, markedAtFlush, "$state: the mark goes out in the flush that ends the game")
+            assertEquals(5, room.serverCounter)
+        }
+    }
+
+    @Test
+    fun `a close of a room that already ended, by expiry or another close, leaves its mark as it is`() {
+        for ((state, mark) in listOf(FisherGameState.CLOSED to false, FisherGameState.FINISHED to false, FisherGameState.CLOSED to true)) {
+            val over = game(state = state).also { it.closedByHost = mark }
+            closable(over)
+            service.closeRoom(course, "fgm_1", host).block()
+            assertEquals(mark, over.closedByHost)
+            assertEquals(4, over.serverCounter)
+        }
+        verify(fisherGameRepo, never()).saveAndFlush(anyValue<FisherGame>())
+    }
+
+    @Test
+    fun `a close that finds its lobby expired ends it by expiry, not marked as the host's`() {
+        val stale = game(openedAt = NOW - 31 * MINUTE)
+        closable(stale)
+
+        service.closeRoom(course, "fgm_1", host).block()
+
+        assertEquals(FisherGameState.CLOSED, stale.state)
+        assertEquals(stale.openedAt + 30 * MINUTE, stale.finishedAt)
+        assertFalse(stale.closedByHost)
+        assertEquals(5, stale.serverCounter)
+    }
+
+    @Test
+    fun `expiry and a course delete end a game with no host's mark`() {
+        val ending = FisherGameEnding(fisherGameRepo, fisherGamePlayerRepo, fisherProperties())
+        `when`(fisherGamePlayerRepo.findByGameIdOrderBySlotAsc(anyString())).thenReturn(emptyList())
+        val lobby = ending.settleLocked(game(openedAt = NOW - 31 * MINUTE), NOW)
+        val running = ending.settleLocked(game(state = FisherGameState.RUNNING, lastActivity = NOW - 16 * MINUTE), NOW)
+        assertEquals(listOf(FisherGameState.CLOSED, FisherGameState.FINISHED), listOf(lobby.state, running.state))
+        assertFalse(lobby.closedByHost)
+        assertFalse(running.closedByHost)
+
+        for (state in listOf(FisherGameState.LOBBY, FisherGameState.RUNNING)) {
+            val live = game(state = state)
+            `when`(fisherGameRepo.lockByCourseIdAndStateIn(course, UNFINISHED)).thenReturn(listOf(live))
+            ending.endCourse(course, NOW)
+            assertTrue(live.state !in UNFINISHED, "$state")
+            assertFalse(live.closedByHost, "$state")
+            assertEquals(5, live.serverCounter)
+        }
     }
 
     @Test

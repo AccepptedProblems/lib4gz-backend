@@ -1,5 +1,6 @@
 package com.example.lib4gz.fisher.service
 
+import com.example.lib4gz.fisher.engine.Places
 import com.example.lib4gz.fisher.engine.Point
 import com.example.lib4gz.fisher.engine.Rules
 import org.springframework.boot.context.properties.ConfigurationProperties
@@ -18,6 +19,8 @@ class FisherProperties(
     val revealMs: Long,
     /** Open sea between a reveal and the next question. */
     val breakMs: Long,
+    /** Open sea between the Start save's OK and question 1: the start countdown. */
+    val startMs: Long,
     val pauseMaxMs: Long,
     val emptyEndMs: Long,
     val restartWaitMs: Long,
@@ -61,12 +64,15 @@ class FisherProperties(
         hooks = hooks.map { Point(it.x, it.y) },
         // The Slots row: x = 125 + 150 × (slot mod 10), y = 560 + 110 × (slot div 10).
         slots = List(maxPlayers) { Point(125.0 + 150 * (it % 10), 560.0 + 110 * (it / 10)) },
+        // The places under a hook: 3 a row (more past 24 fish, so at most 8 rows), 76 apart, 70 under it, rows 58 apart.
+        places = Places(perRow = 3, dx = 76.0, below = 70.0, dy = 58.0, maxRows = 8),
         leadInMs = leadInMs,
         tapsPerSecond = tapsPerSecond,
         // The Text limits row: a typed answer over 200 is refused, the length of an accepted answer.
         maxAnswerLength = MAX_ACCEPTED_LENGTH,
         revealMs = revealMs,
         breakMs = breakMs,
+        startMs = startMs,
         pauseMaxMs = pauseMaxMs,
         emptyEndMs = emptyEndMs,
         restartWaitMs = restartWaitMs,

@@ -57,7 +57,8 @@ data class Standing(val id: String, val look: String, val points: Int, val strea
 /**
  * What a (re)joining [person] needs, unfiltered: every swim names its fish, so a caller can drop what the Hidden
  * phase row forbids. [question], [count], [clock] and [reveal] are the last ones sent for the current question;
- * [rest] is the `break` sent while a break runs.
+ * [rest] is the `break` sent while a break runs. [member] is false only while [question] is set and [person] is a
+ * player who is not one of its members (not connected when it opened): theirs alone, never anyone else's.
  */
 data class Snapshot(
     val phase: Phase,
@@ -70,14 +71,16 @@ data class Snapshot(
     val rest: Out.Break?,
     val until: Long?,
     val roster: List<RosterEntry>,
-    val standings: List<Standing>
+    val standings: List<Standing>,
+    val member: Boolean = true
 )
 
 /**
  * A whole game around a [room]. [room]'s players are the players who count: a host who watches has their row in
  * [benched]. [done] counts the questions ended; [orders] holds each hook question's order, drawn at Start.
  * [startSave] is the id of a Start save not yet answered. [revealUntil] is the end of the reveal on screen, and
- * [rest] the break that follows it while one runs. [pauseAsked] is a Pause that takes effect when the break ends.
+ * [rest] the break running: the one after a reveal, or the start countdown after the Start save's OK. [pauseAsked]
+ * is a Pause that takes effect when the break ends.
  * [emptySince] is when the last player left a running game. [stopped] is a game whose save was refused.
  */
 data class Game(
@@ -134,9 +137,11 @@ internal const val OVER = "This game has ended."
 fun openGame(rules: Rules, host: String, at: Long) = Game(Room(rules, emptyList(), lastAt = at), host, at)
 
 /**
- * [person] connected at [at] with [look], the look of their latest player row in the course. In the lobby a new
- * person gets a player row with the next slot; after Start, or in a full room, a new person is turned away. A
- * person with a row is connected again. The host gets no row by connecting.
+ * [person] connected at [at] with [look], the look of their latest player row in the course, or the fish they
+ * picked. A new person gets a player row with the next slot, in the lobby and in a running game alike (joining
+ * late: 0 points, no member of the question open now, a member of the next); while the Start save is in flight,
+ * or in a full room, a new person is turned away. A person with a row is connected again. The host gets no row by
+ * connecting.
  */
 fun join(game: Game, person: String, look: String, at: Long): GameStep {
     if (game.isOver) return GameStep(game, listOf(Out.Turned(person, OVER)), null)
@@ -149,15 +154,24 @@ private fun joinOpen(game: Game, person: String, look: String, at: Long): GameSt
     when {
         playerOf(g, person) != null -> reconnect(g, person, t, out)
         person == g.host -> g.copy(looks = g.looks + (person to (g.looks[person] ?: known(rules, look))))
-        g.state != GameState.LOBBY || g.startSave != null -> g.also { out += Out.Turned(person, STARTED) }
+        g.startSave != null -> g.also { out += Out.Turned(person, STARTING) }
         rows(g) >= rules.maxPlayers -> g.also { out += Out.Turned(person, FULL) }
         else -> {
+            // The open question's members stay those connected when it opened: a newcomer is none of them.
             val player = Player(person, rows(g))
             val ng = g.copy(room = g.room.copy(players = g.room.players + player), looks = g.looks + (person to known(rules, look)))
-            roster(save(ng, SaveKind.JOIN, out), out)
+            arrived(roster(save(ng, SaveKind.JOIN, out), out), t, out)
         }
     }
 }
+
+/**
+ * Whether [person], arriving now, would be a new player of a running game: no row, not the host, a free slot.
+ * The live room asks a person who may pick a fish to pick one first only then; [join] still decides.
+ */
+fun joinsLate(game: Game, person: String): Boolean =
+    !game.isOver && game.state == GameState.RUNNING && playerOf(game, person) == null && person != game.host &&
+        rows(game) < game.room.rules.maxPlayers
 
 /** [person]'s connection closed at [at]. A newer connection of the same person must not report this. */
 fun leave(game: Game, person: String, at: Long): GameStep = event(game, at) { g, t, out ->
@@ -227,7 +241,8 @@ fun askStart(game: Game, person: String, questions: List<Question>, at: Long, ra
 
 /**
  * The caller's answer to save [id] at [at]. A refused save of any kind stops the game. The Start save's OK starts
- * the game and opens its first question at [at]; its failure leaves the lobby as it was and tells the host.
+ * the game with the start countdown: a break from [at] to [at] plus `startMs`, marked first, after which question 1
+ * opens as after any break. Its failure leaves the lobby as it was and tells the host.
  */
 fun saveDone(game: Game, id: Long, result: SaveResult, at: Long): GameStep {
     val out = mutableListOf<Out>()
@@ -247,7 +262,7 @@ fun saveDone(game: Game, id: Long, result: SaveResult, at: Long): GameStep {
         else -> {
             g = g.copy(startSave = null, state = GameState.RUNNING)
             if (g.room.players.none { it.connected }) g = g.copy(emptySince = t)
-            g = openNext(g, t, out)
+            g = startRest(g, Out.Break(t + g.room.rules.startMs, null, emptyList(), first = true), t, out)
         }
     }
     return GameStep(g, out, nextDue(g)?.first)
@@ -341,7 +356,8 @@ fun snapshot(game: Game, person: String, at: Long): Snapshot {
         if (phase == Phase.BREAK) game.rest else null,
         game.wait?.until,
         rosterOf(game),
-        standings(game)
+        standings(game),
+        member = !(current && playerOf(game, person) != null && person !in round!!.members)
     )
 }
 
@@ -459,6 +475,11 @@ private fun absorb(g: Game, step: Step, out: MutableList<Out>): Game {
     return ng
 }
 
+/**
+ * A question ended: the reveal gets its `nextAt` and the result is saved. After a hook question every fish's swim
+ * as it stands, the places of the fish that bit included, follows the reveal at once, one [Out.Swam] per player,
+ * each marked [Out.Swam.toAll]: the only swims ever marked.
+ */
 private fun questionEnded(g: Game, reveal: Reveal, out: MutableList<Out>): Game {
     val done = g.done + 1
     val revealMs = g.room.rules.revealMs
@@ -466,22 +487,28 @@ private fun questionEnded(g: Game, reveal: Reveal, out: MutableList<Out>): Game 
     val i = out.indexOfLast { it is Out.Revealed }
     val revealed = (out[i] as Out.Revealed).copy(nextAt = nextAt)
     out[i] = revealed
-    val ng = g.copy(done = done, revealUntil = reveal.endedAt + revealMs, lastActivity = reveal.endedAt, reveal = revealed)
+    var room = g.room
+    if (room.round is HookRound) {
+        val swims = mutableListOf<Out>()
+        room = holdSwims(room, reveal.endedAt, swims)
+        out.addAll(i + 1, swims.map { (it as Out.Swam).copy(toAll = true) })
+    }
+    val ng = g.copy(room = room, done = done, revealUntil = reveal.endedAt + revealMs, lastActivity = reveal.endedAt, reveal = revealed)
     return save(ng, SaveKind.QUESTION_END, out)
 }
 
-/**
- * The reveal ended at [t]: after the last question the game ends; otherwise a break starts, and every fish goes back
- * on its slot with no swim sent, since the `break` message says so.
- */
+/** The reveal ended at [t]: after the last question the game ends; otherwise a break starts. */
 private fun afterReveal(game: Game, t: Long, out: MutableList<Out>): Game {
     val g = game.copy(revealUntil = null)
     if (g.done >= g.questions.size) return finish(g, t, false, out)
     val room = g.room
-    val rest = Out.Break(t + room.rules.breakMs, room.rainbow, room.players.filter { it.slimed }.map { it.id })
+    return startRest(g, Out.Break(t + room.rules.breakMs, room.rainbow, room.players.filter { it.slimed }.map { it.id }), t, out)
+}
+
+/** A break, [rest], starts at [t]: sent, then every fish's swim as it stands, no fish moved. */
+private fun startRest(g: Game, rest: Out.Break, t: Long, out: MutableList<Out>): Game {
     out += rest
-    val swims = room.players.associate { it.id to Swim.still(room.rules.slots[it.slot], t) }
-    return g.copy(room = room.copy(swims = swims), rest = rest)
+    return g.copy(room = holdSwims(g.room, t, out), rest = rest)
 }
 
 /** The break ended at [t]: a Pause asked takes effect, else the next question opens or the game waits for a player. */
@@ -526,7 +553,15 @@ private fun lift(game: Game, t: Long, out: MutableList<Out>): Game {
 
 private fun reconnect(g: Game, person: String, t: Long, out: MutableList<Out>): Game {
     if (playerOf(g, person)!!.connected) return g
-    var ng = roster(absorb(g, setConnected(g.room, person, true, t), out).copy(emptySince = null), out)
+    return arrived(roster(absorb(g, setConnected(g.room, person, true, t), out), out), t, out)
+}
+
+/**
+ * A player is connected at [t], back or new. In a running game: nobody is missing any more, the wait for a player
+ * lifts and the next question opens, and the wait after a restart learns its end.
+ */
+private fun arrived(g: Game, t: Long, out: MutableList<Out>): Game {
+    var ng = g.copy(emptySince = null)
     if (ng.state != GameState.RUNNING) return ng
     val wait = ng.wait
     if (wait?.kind == WaitKind.NO_PLAYER) {

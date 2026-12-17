@@ -93,7 +93,10 @@ class FisherLiveSignInTest {
         @Bean
         @Primary
         fun pongOnlyRooms(): FisherLiveRooms = object : FisherLiveRooms {
-            override fun signedIn(person: LiveHandle) {}
+            override fun signedIn(person: LiveHandle) {
+                lastChooses = person.chooses
+                lastChecks = person.checks
+            }
 
             override fun received(person: LiveHandle, message: LiveProtocol.Message) {
                 if (message.t == LiveProtocol.PING) person.send(LiveProtocol.message(LiveProtocol.PONG))
@@ -213,6 +216,48 @@ class FisherLiveSignInTest {
         pingWithToken.send("""{"t":"ping","token":"${token(IN)}"}""")
         assertThat(pingWithToken.closeCode()).isEqualTo(4001)
         assertThat(pingWithToken.messages).isEmpty()
+    }
+
+    @Test
+    fun `an auth whose choose is not a boolean closes with 4008, before the token is read, and a boolean reaches the rooms`() {
+        for (bad in listOf("\"yes\"", "1", "null", "{}")) {
+            val client = connect()
+            client.send("""{"t":"auth","token":"${token(IN)}","choose":$bad}""")
+            assertThat(client.closeCode()).describedAs("choose $bad").isEqualTo(4008)
+        }
+        val badToken = connect()
+        badToken.send("""{"t":"auth","token":"not-a-token","choose":"yes"}""")
+        assertThat(badToken.closeCode()).isEqualTo(4008)
+
+        for ((field, chooses) in listOf(""","choose":true""" to true, ""","choose":false""" to false, "" to false)) {
+            lastChooses = null
+            val client = connect()
+            client.send("""{"t":"auth","token":"${token(IN)}"$field}""")
+            client.send("""{"t":"ping"}""")
+            assertThat(client.next()).isEqualTo("""{"t":"pong"}""")
+            assertThat(lastChooses).describedAs("auth with '$field'").isEqualTo(chooses)
+        }
+    }
+
+    @Test
+    fun `an auth whose check is not a boolean closes with 4008, before the token is read, and a boolean reaches the rooms`() {
+        for (bad in listOf("\"yes\"", "1", "null", "{}")) {
+            val client = connect()
+            client.send("""{"t":"auth","token":"${token(IN)}","check":$bad}""")
+            assertThat(client.closeCode()).describedAs("check $bad").isEqualTo(4008)
+        }
+        val badToken = connect()
+        badToken.send("""{"t":"auth","token":"not-a-token","check":"yes"}""")
+        assertThat(badToken.closeCode()).isEqualTo(4008)
+
+        for ((field, checks) in listOf(""","check":true""" to true, ""","check":false""" to false, ""","choose":true""" to false)) {
+            lastChecks = null
+            val client = connect()
+            client.send("""{"t":"auth","token":"${token(IN)}"$field}""")
+            client.send("""{"t":"ping"}""")
+            assertThat(client.next()).isEqualTo("""{"t":"pong"}""")
+            assertThat(lastChecks).describedAs("auth with '$field'").isEqualTo(checks)
+        }
     }
 
     @Test
@@ -620,6 +665,12 @@ class FisherLiveSignInTest {
     }
 
     private companion object {
+        /** What the last connection signed in carried as `chooses`, seen by the rooms. */
+        @Volatile var lastChooses: Boolean? = null
+
+        /** What the last connection signed in carried as `checks`, seen by the rooms. */
+        @Volatile var lastChecks: Boolean? = null
+
         const val COURSE = "crs_live"
         const val IN = "usr_in"
         const val OUT = "usr_out"

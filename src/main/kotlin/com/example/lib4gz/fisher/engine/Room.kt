@@ -3,7 +3,8 @@ package com.example.lib4gz.fisher.engine
 /**
  * The numbers the engine is given, filled by the caller from `application.fisher` and the plan's Fixed numbers.
  * [speed] is in sea units a second. [hooks] are the four hook spots, indexed 0 to 3. [slots] holds every slot's point, by slot, at
- * least [maxPlayers] of them. [maxAnswerLength] is the longest typed answer, counted after Matching. [looks] are
+ * least [maxPlayers] of them. [places] are where the fish that bit one hook go at its result ([placesUnder]).
+ * [maxAnswerLength] is the longest typed answer, counted after Matching. [looks] are
  * the fish ids; the first is a new player's when the caller gives none it knows. Every `...Ms` is milliseconds.
  */
 data class Rules(
@@ -14,11 +15,13 @@ data class Rules(
     val speed: Double,
     val hooks: List<Point>,
     val slots: List<Point>,
+    val places: Places,
     val leadInMs: Long,
     val tapsPerSecond: Int,
     val maxAnswerLength: Int,
     val revealMs: Long,
     val breakMs: Long,
+    val startMs: Long,
     val pauseMaxMs: Long,
     val emptyEndMs: Long,
     val restartWaitMs: Long,
@@ -40,6 +43,12 @@ data class Rules(
         else -> emptyList()
     }
 }
+
+/**
+ * The places under one hook: rows of [perRow] fish, or more so that there are at most [maxRows] rows, [dx] apart on
+ * a row centred on the hook's x, the first row [below] under the hook's y, each next row [dy] lower.
+ */
+data class Places(val perRow: Int, val dx: Double, val below: Double, val dy: Double, val maxRows: Int)
 
 /** A player in a room. [id] is the person's id. [rightMs] is the total `elapsedMs` over right answers. */
 data class Player(
@@ -121,7 +130,11 @@ sealed interface Out {
         val asker: Int = 0
     ) : Out
 
-    data class Swam(val player: String, val swim: Swim) : Out
+    /**
+     * [player]'s fish swims [swim]. [toAll] marks a hook result's swim, made once the question ended, for everyone
+     * whatever the hidden phase; it is never on the wire.
+     */
+    data class Swam(val player: String, val swim: Swim, val toAll: Boolean = false) : Out
 
     /** [player]'s answer was taken. [hook] in a hook round, null in a net round. */
     data class Locked(val player: String, val hook: Int?) : Out
@@ -139,10 +152,11 @@ sealed interface Out {
     data class Roster(val players: List<RosterEntry>) : Out
 
     /**
-     * A break began: open sea until [until], every fish back on its slot with no swim sent. [rainbow] and [slimed]
-     * are what the next question will carry.
+     * A break began: open sea until [until]. One [Swam] per player follows it, each fish's swim as it stands.
+     * [rainbow] and [slimed] are what the next question will carry. [first] marks the start countdown, the break
+     * between the Start save's OK and question 1.
      */
-    data class Break(val until: Long, val rainbow: String?, val slimed: List<String>) : Out
+    data class Break(val until: Long, val rainbow: String?, val slimed: List<String>, val first: Boolean = false) : Out
 
     /** A wait began or its end became known. [until] is when it lifts by itself, or null while no time is known. */
     data class Paused(val until: Long?) : Out

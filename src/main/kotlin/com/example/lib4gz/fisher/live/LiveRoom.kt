@@ -17,6 +17,7 @@ import com.example.lib4gz.fisher.engine.end
 import com.example.lib4gz.fisher.engine.gameAnswer
 import com.example.lib4gz.fisher.engine.gameTap
 import com.example.lib4gz.fisher.engine.join
+import com.example.lib4gz.fisher.engine.joinsLate
 import com.example.lib4gz.fisher.engine.leave
 import com.example.lib4gz.fisher.engine.pause
 import com.example.lib4gz.fisher.engine.rebuild
@@ -27,6 +28,7 @@ import com.example.lib4gz.fisher.engine.setMode
 import com.example.lib4gz.fisher.engine.snapshot
 import com.example.lib4gz.fisher.engine.wakeGame
 import com.example.lib4gz.fisher.model.entity.FisherGameQuestion
+import com.example.lib4gz.fisher.service.SaveAnswer
 import com.example.lib4gz.fisher.service.TakenGame
 import org.slf4j.LoggerFactory
 import java.security.SecureRandom
@@ -47,9 +49,14 @@ sealed interface Command {
     data object End : Command
     data class Tap(val target: Target) : Command
     data class Answer(val text: String) : Command
+    /** The fish picked on the fish screen, taken only from a connection asked to choose. */
+    data class Enter(val look: String) : Command
 }
 
-/** What every room of a registry shares. [blocking] runs the reads, [saves] the saves. [retire] takes a room out of the registry. */
+/**
+ * What every room of a registry shares. [blocking] runs the reads, [saves] the saves. [checkWaitMs] bounds an
+ * arrival's wait for a check of the row. [retire] takes a room out of the registry.
+ */
 class RoomEnv(
     val rules: Rules,
     val backend: LiveBackend,
@@ -61,6 +68,7 @@ class RoomEnv(
     val timer: ScheduledExecutorService,
     val saveRetryMs: List<Long>,
     val graceMs: Long,
+    val checkWaitMs: Long = LiveRooms.CHECK_WAIT_MS,
     val retire: (LiveRoom) -> Unit
 )
 
@@ -98,16 +106,29 @@ class LiveRoom(val courseId: String, private val env: RoomEnv) {
         queue.post { event { onClosed(handle, at) } }
     }
 
+    /** A check connection (`auth` with `check: true`): the room reads its row again, then closes it. It joins nothing. */
+    fun check(handle: LiveHandle) = queue.post { event { onCheck(handle) } }
+
     // ---- The room's thread from here on ----
 
     private enum class Load { NOT_STARTED, LOADING, READY, NONE }
 
-    /** JOINING: waiting for the game or the person's name and look. IN: joined, sent to. OUT: closing, never sent to. */
-    private enum class State { JOINING, IN, OUT }
+    /**
+     * JOINING: waiting for the game or the person's name and look. CHOOSING: sent `choose`, waiting for `enter`;
+     * no player, sent nothing of the game, its messages but `enter` dropped. IN: joined, sent to. OUT: closing,
+     * never sent to.
+     */
+    private enum class State { JOINING, CHOOSING, IN, OUT }
 
+    /**
+     * [picked] is the fish taken from `enter`, set once, when the member leaves CHOOSING. [arrival] is the member's
+     * place in [arrivals], counted again at `enter`: it joins only once [checkedUpTo] has reached it.
+     */
     private class Member(val handle: LiveHandle, val person: String) {
         var state = State.JOINING
         val pending = ArrayList<Pair<Command, Long>>()
+        var picked: String? = null
+        var arrival = 0
     }
 
     /** One save to write; [copy] is the START save's copy of the questions. */
@@ -140,6 +161,25 @@ class LiveRoom(val courseId: String, private val env: RoomEnv) {
     private var startCopy: List<FisherGameQuestion>? = null
     private var startFetching = false
     private var stopped = false
+    /** From a REFUSED save's answer: the game's row says its host closed it over REST. Worded in [stop]'s close. */
+    private var closedByHost = false
+
+    /**
+     * The check rule: nobody joins on a row this room has not read since they came. Every arrival (a connection, an
+     * `enter`, a check connection) takes the next number of [arrivals]; [checkedUpTo] is the last one a read of the row
+     * made after it covers, the load's takeover included. One read at a time ([checking]); those who come during it
+     * share the next. A read that fails, or is still out after [RoomEnv.checkWaitMs] ([checkLate]), lets them join
+     * unread, as before the rule: the save fence still stops a stale room at its next save.
+     */
+    private var arrivals = 0
+    private var checkedUpTo = 0
+    private var checking = false
+    private var checkLate = false
+    private var checkTask: ScheduledFuture<*>? = null
+    /** Counts the reads: a wait timer acts only for the read it was armed for, never a later one. */
+    private var checkRound = 0
+    /** Check connections waiting for a read made after they came, with their number of [arrivals]. */
+    private val probes = ArrayList<Pair<LiveHandle, Int>>()
 
     private var wakeAt: Long? = null
     private var wakeTask: ScheduledFuture<*>? = null
@@ -167,15 +207,22 @@ class LiveRoom(val courseId: String, private val env: RoomEnv) {
         }
         val person = handle.userId
         val member = Member(handle, person)
+        member.arrival = ++arrivals
         members[handle] = member
         // One person, two connections: the newest wins. The older one's close is not that person leaving.
         current.put(person, handle)?.takeIf { it !== handle }?.let { older ->
             members[older]?.state = State.OUT
             older.close(LiveProtocol.TAKEN_OVER, TAKEN_OVER)
         }
-        if (load == Load.NOT_STARTED) startLoad()
+        if (load == Load.NOT_STARTED) startLoad() else needCheck()
         lookUp(person)
         tryJoin(member, at)
+    }
+
+    private fun onCheck(handle: LiveHandle) {
+        if (gone || load == Load.NONE) return handle.close(LiveProtocol.CHECKED, LiveRooms.CHECKED)
+        probes += handle to ++arrivals
+        needCheck()
     }
 
     private fun onReceived(handle: LiveHandle, command: Command, at: Long) {
@@ -185,6 +232,8 @@ class LiveRoom(val courseId: String, private val env: RoomEnv) {
         }
         val member = members[handle] ?: return
         if (gone) return
+        // `enter` is taken only while choosing, and dropped in every other state, never kept for later.
+        if (command is Command.Enter) return enter(member, command.look, at)
         when (member.state) {
             State.JOINING -> if (member.pending.size < MAX_PENDING) {
                 member.pending += command to at
@@ -192,6 +241,7 @@ class LiveRoom(val courseId: String, private val env: RoomEnv) {
                 member.state = State.OUT
                 handle.close(LiveProtocol.NOT_UNDERSTOOD, TOO_MANY)
             }
+            State.CHOOSING -> {}
             State.IN -> handle(member, command, at)
             State.OUT -> {}
         }
@@ -209,24 +259,27 @@ class LiveRoom(val courseId: String, private val env: RoomEnv) {
 
     private fun startLoad() {
         load = Load.LOADING
+        // The takeover reads the row after everyone counted so far came: it is their check.
+        val covers = arrivals
         offThread({
             // The takeover's time, read on the blocking thread as it happens.
             val taken = env.backend.unfinishedGame(courseId)?.let { env.backend.takeOver(it, env.clock.now()) }
             val people = taken?.saved?.let { s -> (s.players + listOfNotNull(s.benched)).map { it.id } + s.host }.orEmpty()
             taken to env.backend.shownNames(people)
-        }, { (taken, known), at -> loaded(taken, known, at) }) { e ->
+        }, { (taken, known), at -> loaded(taken, known, covers, at) }) { e ->
             log.error("Tangerine Fisher could not load the room of course {}", courseId, e)
             load = Load.NONE
             closeAll(LiveProtocol.SERVER_ERROR, SERVER_ERROR)
         }
     }
 
-    private fun loaded(taken: TakenGame?, known: Map<String, String>, at: Long) {
+    private fun loaded(taken: TakenGame?, known: Map<String, String>, covers: Int, at: Long) {
         if (taken == null) {
             load = Load.NONE
             closeAll(LiveProtocol.REFUSED, NO_ROOM)
             return
         }
+        checkedUpTo = covers
         gameId = taken.id
         quizId = taken.quizId
         counter = taken.counter
@@ -235,7 +288,86 @@ class LiveRoom(val courseId: String, private val env: RoomEnv) {
         game = rebuild(env.rules, taken.saved, t, env.random)
         load = Load.READY
         apply(wakeGame(game!!, t))
+        // Whoever came while the takeover was out waits for a read of its own.
+        needCheck()
         members.values.toList().forEach { tryJoin(it, t) }
+    }
+
+    // ---- The check rule: a read of the row made after each arrival, before it joins ----
+
+    /** Reads the row unless a read is out or nobody waits for one; a read out is followed by another when it answers. */
+    private fun needCheck() {
+        if (load != Load.READY || arrivals <= checkedUpTo) return
+        if (checking) {
+            // The read out is late: whoever comes now joins unread too (the caller tries the join).
+            if (checkLate) passUnread()
+            return
+        }
+        checking = true
+        val round = ++checkRound
+        val covers = arrivals
+        val id = gameId
+        val count = counter
+        offThread({ env.backend.check(id, count) }, { answer, at -> checked(covers, answer, at) }) { e ->
+            if (checkLate) log.debug("Tangerine Fisher's late check of game {} failed", id, e)
+            else log.warn("Tangerine Fisher could not check game {}; those waiting join unread", id, e)
+            checked(covers, SaveAnswer(SaveResult.FAILED), lastAt, logged = true)
+        }
+        checkTask = try {
+            env.timer.schedule({
+                // The time the wait ran out, read as the timer fires.
+                val at = env.clock.now()
+                queue.post { event { if (!gone && checking && !checkLate && round == checkRound) late(at) } }
+            }, env.checkWaitMs, TimeUnit.MILLISECONDS)
+        } catch (e: RejectedExecutionException) {
+            null
+        }
+    }
+
+    /** The read out has not answered within [RoomEnv.checkWaitMs]: everyone waiting joins unread, and so does whoever comes before it answers. */
+    private fun late(at: Long) {
+        checkLate = true
+        log.warn("Tangerine Fisher's check of game {} is still out after {} ms; those waiting join unread", gameId, env.checkWaitMs)
+        passUnread()
+        members.values.toList().forEach { tryJoin(it, at) }
+    }
+
+    private fun passUnread() {
+        checkedUpTo = arrivals
+        releaseProbes(arrivals)
+    }
+
+    /**
+     * A check's answer for everyone up to [covers]. OK: they join. REFUSED: the row was ended over REST or taken over
+     * elsewhere since this room took it, so the room stops as for a refused save, its reason included. FAILED: they
+     * join unread, with one warning, as before the check rule; the next arrival reads again.
+     */
+    private fun checked(covers: Int, answer: SaveAnswer, at: Long, logged: Boolean = false) {
+        val wasLate = checkLate
+        checking = false
+        checkLate = false
+        checkTask?.cancel(false)
+        checkTask = null
+        when (answer.result) {
+            SaveResult.REFUSED -> {
+                closedByHost = answer.closedByHost
+                stop()
+                return
+            }
+            SaveResult.OK -> {}
+            SaveResult.FAILED -> if (!logged && !wasLate) log.warn("Tangerine Fisher could not check game {}; those waiting join unread", gameId)
+        }
+        checkedUpTo = maxOf(checkedUpTo, covers)
+        releaseProbes(checkedUpTo)
+        members.values.toList().forEach { tryJoin(it, at) }
+        needCheck()
+    }
+
+    /** Closes the check connections up to [upTo]: their read is answered. */
+    private fun releaseProbes(upTo: Int) {
+        val done = probes.filter { it.second <= upTo }
+        probes.removeAll(done)
+        done.forEach { it.first.close(LiveProtocol.CHECKED, LiveRooms.CHECKED) }
     }
 
     // ---- Joining ----
@@ -262,12 +394,15 @@ class LiveRoom(val courseId: String, private val env: RoomEnv) {
 
     /**
      * Joins [member] once the game, their name and their look are all known, and they are still the newest. [at]
-     * is the time of the event that made the last of them known.
+     * is the time of the event that made the last of them known. A new person of a running game whose page can
+     * show the fish screen is asked to pick a fish first (`choose`) and joins at their `enter`; every check of the
+     * join is made then, by the engine, as for anyone.
      */
     private fun tryJoin(member: Member, at: Long) {
         val g = game ?: return
         val person = member.person
         if (gone || member.state != State.JOINING || current[person] !== member.handle) return
+        if (member.arrival > checkedUpTo) return
         val look = startLooks[person] ?: return
         if (person !in names) return
         val t = stamp(at)
@@ -275,7 +410,13 @@ class LiveRoom(val courseId: String, private val env: RoomEnv) {
         apply(wakeGame(g, t))
         val woken = game!!
         if (woken.isOver) return endedFor(member, woken, t)
-        val step = join(woken, person, look, t)
+        if (member.handle.chooses && member.picked == null && joinsLate(woken, person)) {
+            member.state = State.CHOOSING
+            member.pending.clear()
+            member.handle.send(LiveMessages.text(LiveMessages.choose(look)))
+            return
+        }
+        val step = join(woken, person, member.picked ?: look, t)
         if (step.out.any { it is Out.Turned && it.person == person }) return apply(step)
         member.state = State.IN
         game = step.game
@@ -287,6 +428,20 @@ class LiveRoom(val courseId: String, private val env: RoomEnv) {
         val pending = member.pending.toList()
         member.pending.clear()
         for ((command, at) in pending) if (member.state == State.IN) handle(member, command, at)
+    }
+
+    /**
+     * The fish [look] picked by a choosing [member] at [at]: an id that is no fish means the start look. The member
+     * joins now, by the same path as any other; `enter` in any other state is dropped.
+     */
+    private fun enter(member: Member, look: String, at: Long) {
+        if (member.state != State.CHOOSING) return
+        member.picked = look.takeIf { it in env.rules.looks } ?: startLooks[member.person] ?: env.rules.looks.first()
+        member.state = State.JOINING
+        // The join comes now: it waits for a read of the row made after the enter.
+        member.arrival = ++arrivals
+        needCheck()
+        tryJoin(member, at)
     }
 
     /**
@@ -342,6 +497,7 @@ class LiveRoom(val courseId: String, private val env: RoomEnv) {
             is Command.Tap -> apply(gameTap(g, person, command.target, t))
             is Command.Answer -> apply(gameAnswer(g, person, command.text, t))
             Command.Ping -> member.handle.send(pongText())
+            is Command.Enter -> {}   // taken before the state is read, never here
         }
     }
 
@@ -395,7 +551,7 @@ class LiveRoom(val courseId: String, private val env: RoomEnv) {
         arm(step.wakeAt)
     }
 
-    /** Each output to the people it is for, judged against the game after the step. */
+    /** Each output to the people it is for, judged against the game after the step; a swim by [HiddenPhase.receives]. */
     private fun dispatch(out: List<Out>) {
         for (o in out) {
             when (o) {
@@ -406,7 +562,7 @@ class LiveRoom(val courseId: String, private val env: RoomEnv) {
                 is Out.Swam -> {
                     val g = game!!
                     val text by lazy { LiveMessages.text(LiveMessages.swim(o)) }
-                    for (m in members.values) if (m.state == State.IN && HiddenPhase.maySee(g, m.person, o.player)) m.handle.send(text)
+                    for (m in members.values) if (m.state == State.IN && HiddenPhase.receives(g, m.person, o)) m.handle.send(text)
                 }
                 is Out.Locked -> {
                     o.hook?.let { bitten[o.player] = it }
@@ -481,15 +637,15 @@ class LiveRoom(val courseId: String, private val env: RoomEnv) {
         val count = counter
         val task = Runnable {
             // A caller bug or a JSON error throws: the save failed, and the room goes on.
-            val result = try {
+            val answer = try {
                 env.backend.save(id, count, last.save, last.copy)
             } catch (e: Throwable) {
                 log.error("Tangerine Fisher save {} ({}) of game {} threw", last.save.id, last.save.kind, id, e)
-                SaveResult.FAILED
+                SaveAnswer(SaveResult.FAILED)
             }
             // The answer's time: when the save returned, not when the room's thread gets to it.
             val at = env.clock.now()
-            queue.post { event { saved(batch, result, tries, at) } }
+            queue.post { event { saved(batch, answer, tries, at) } }
         }
         try {
             env.saves.execute(task)
@@ -498,8 +654,11 @@ class LiveRoom(val courseId: String, private val env: RoomEnv) {
         }
     }
 
-    private fun saved(batch: List<PendingSave>, result: SaveResult, tries: Int, at: Long) {
+    private fun saved(batch: List<PendingSave>, answer: SaveAnswer, tries: Int, at: Long) {
         if (stopped) return
+        val result = answer.result
+        // Kept before the engine is told: its Stop, in the same step, closes everyone with the reason this decides.
+        if (result == SaveResult.REFUSED) closedByHost = answer.closedByHost
         val last = batch.last().save
         val ending = last.kind == SaveKind.END || last.kind == SaveKind.CLOSE
         // The engine never asks again for an END or a CLOSE: a failed one is tried again here.
@@ -527,11 +686,15 @@ class LiveRoom(val courseId: String, private val env: RoomEnv) {
         pumpSaves()
     }
 
-    /** A save was refused: another server or a close over REST holds the game. Every connection closes, the room goes. */
+    /**
+     * A save was refused: another server or an end over REST holds the game. Every connection closes, the room goes.
+     * The reason is the host's sentence only when the refused save read the host's mark on the row.
+     */
     private fun stop() {
         stopped = true
         saves.clear()
-        closeAll(LiveProtocol.ROOM_CLOSED, ROOM_GONE)
+        closeAll(LiveProtocol.ROOM_CLOSED, if (closedByHost) LiveProtocol.HOST_CLOSED else ROOM_GONE)
+        releaseProbes(Int.MAX_VALUE)
     }
 
     private fun closeAll(code: Int, reason: String) {
@@ -594,8 +757,11 @@ class LiveRoom(val courseId: String, private val env: RoomEnv) {
 
     private fun retireNow() {
         gone = true
+        releaseProbes(Int.MAX_VALUE)
         wakeTask?.cancel(false)
         graceTask?.cancel(false)
+        checkTask?.cancel(false)
+        checkTask = null
         wakeTask = null
         graceTask = null
         env.retire(this)

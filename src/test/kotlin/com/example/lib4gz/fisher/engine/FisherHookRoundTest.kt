@@ -20,8 +20,9 @@ internal val testRules = Rules(
     speed = 600.0,
     hooks = listOf(Point(260.0, 330.0), Point(620.0, 330.0), Point(980.0, 330.0), Point(1340.0, 330.0)),
     slots = List(30) { Point(125.0 + 150 * (it % 10), 560.0 + 110 * (it / 10)) },
+    places = Places(perRow = 3, dx = 76.0, below = 70.0, dy = 58.0, maxRows = 8),
     leadInMs = 5000, tapsPerSecond = 4, maxAnswerLength = 200,
-    revealMs = 5000, breakMs = 5000, pauseMaxMs = 300_000, emptyEndMs = 300_000, restartWaitMs = 20_000,
+    revealMs = 5000, breakMs = 10_000, startMs = 4000, pauseMaxMs = 300_000, emptyEndMs = 300_000, restartWaitMs = 20_000,
     lobbyExpiryMs = 1_800_000, gameExpiryMs = 900_000, maxPlayers = 30,
     looks = listOf("tangerine", "clown", "puffer", "angel", "tang", "betta", "koi", "guppy")
 )
@@ -234,17 +235,152 @@ class FisherHookRoundTest {
     }
 
     @Test
-    fun `Lead-in - every fish is put back on its slot`() {
+    fun `Lead-in - no fish moves at the open, each swim is sent again as it stands, a fish with no swim on its slot`() {
         val r = run(room(3))
+        assertEquals((0..2).map { Swim.still(testRules.slots[it], OPEN) }, (0..2).map { r.room.swims.getValue("p$it") })
         r.tap("p1", spot(1500.0, 300.0), START)
+        r.tap("p0", hook(2), START)
         r.wake(DEADLINE)
         val next = openHook(r.room, 2, question, DEADLINE + 5000, inOrder())
         val swims = next.out.filterIsInstance<Out.Swam>()
         assertEquals(listOf("p0", "p1", "p2"), swims.map { it.player })
-        for (s in swims) {
-            val slot = testRules.slots[s.player.drop(1).toInt()]
-            assertEquals(Swim.still(slot, DEADLINE + 5000), s.swim)
+        val hook2 = testRules.hooks[2]
+        assertEquals(
+            listOf(
+                Swim(hook2, Point(hook2.x, hook2.y + 70), DEADLINE, null, 2),   // on its place under the hook it bit
+                Swim(testRules.slots[1], Point(1500.0, 300.0), START, null, 1),
+                Swim.still(testRules.slots[2], OPEN)
+            ),
+            swims.map { it.swim }
+        )
+        assertEquals(swims.associate { it.player to it.swim }, next.room.swims)
+
+        val fresh = openHook(next.room.copy(round = null, swims = next.room.swims - "p2"), 3, question, DEADLINE + 6000, inOrder())
+        assertEquals(Swim.still(testRules.slots[2], DEADLINE + 6000), fresh.room.swims.getValue("p2"))
+    }
+
+    @Test
+    fun `Lead-in - a swim in flight at the open keeps its start and arrives, and a swim aimed at a hook before the open never bites`() {
+        val far = Swim(testRules.slots[0], Point(1500.0, 800.0), OPEN - 100, null, 1)
+        val aimed = Swim(testRules.slots[1], testRules.hooks[1], OPEN - 100, 1, 2)
+        val r = Run(room(2).copy(swims = mapOf("p0" to far, "p1" to aimed), tapSeq = 2))
+        r.apply(open(r.room))
+        assertEquals(listOf(Out.Swam("p0", far), Out.Swam("p1", aimed.copy(hook = null))), r.out.filterIsInstance<Out.Swam>())
+        assertEquals(DEADLINE, r.wakeAt)
+        assertEquals(Point(1500.0, 800.0), positionAt(r.room.swims.getValue("p0"), arrivesAt(far, testRules.speed), testRules.speed))
+        r.tap("p0", hook(3), START)
+        assertEquals(Point(1500.0, 800.0), r.swims("p0").last().swim.from)
+        r.wake(DEADLINE)
+        assertEquals(setOf("p0"), r.room.hook.answers.keys)
+        assertEquals(Outcome.NONE, r.result("p1").outcome)
+    }
+
+    @Test
+    fun `Lead-in - the round holds every swim as held at its open, and no tap of the lead-in or the clock changes it`() {
+        val far = Swim(testRules.slots[0], Point(1500.0, 800.0), OPEN - 100, null, 1)
+        val aimed = Swim(testRules.slots[1], testRules.hooks[1], OPEN - 100, 1, 2)
+        val r = Run(room(3).copy(swims = mapOf("p0" to far, "p1" to aimed), tapSeq = 2))
+        r.apply(open(r.room))
+        val held = mapOf("p0" to far, "p1" to aimed.copy(hook = null), "p2" to Swim.still(testRules.slots[2], OPEN))
+        assertEquals(held, r.room.hook.held)
+        assertEquals(r.out.filterIsInstance<Out.Swam>().associate { it.player to it.swim }, r.room.hook.held)
+        r.tap("p0", hook(0), START)
+        r.tap("p2", spot(900.0, 600.0), START + 10)
+        r.wake(arrivesAt(r.swims("p0").last().swim, testRules.speed))
+        assertEquals(setOf("p0"), r.room.hook.answers.keys)
+        assertEquals(held, r.room.hook.held)
+        r.wake(DEADLINE)
+        assertEquals(held, r.room.hook.held)
+    }
+
+    // ---- Places under a hook ----
+
+    /** [n] fish whose streaks repeat 0 to 4, so the order by streak and then by id is not the order given. */
+    private fun fish(n: Int) = List(n) { Player("f${(it * 7) % n}".padEnd(4, 'x') + it, it, streak = (it * 3) % 5) }
+
+    @Test
+    fun `Places under a hook - 1, 3, 4, 9, 24, 25 and 30 fish, in rows of 3 or more, at most 8 rows, ordered by streak then id`() {
+        val hook = testRules.hooks[1]
+        for (n in listOf(1, 3, 4, 9, 24, 25, 30)) {
+            val given = fish(n)
+            val places = placesUnder(testRules, hook, given)
+            val perRow = maxOf(3, (n + 7) / 8)
+            assertEquals(given.sortedWith(compareByDescending<Player> { it.streak }.thenBy { it.id }).map { it.id }, places.map { it.first }, "$n: the order")
+            val points = places.map { it.second }
+            assertEquals(n, points.toSet().size, "$n: no two on one point")
+            assertTrue(points.all { testRules.clamp(it) == it }, "$n: inside the swim bounds")
+            val rows = points.groupBy { it.y }.toSortedMap()
+            assertTrue(rows.size <= 8, "$n: at most 8 rows")
+            assertEquals(hook.y + 70, rows.firstKey(), "$n: the first row 70 under the hook")
+            rows.keys.zipWithNext().forEach { (a, b) -> assertEquals(58.0, b - a, "$n: rows 58 apart") }
+            rows.values.forEachIndexed { i, row ->
+                assertEquals(if (i < rows.size - 1) perRow else n - perRow * (rows.size - 1), row.size, "$n: row $i is full but the last")
+                assertEquals(hook.x, row.sumOf { it.x } / row.size, 1e-9, "$n: row $i centred on the hook")
+                row.map { it.x }.sorted().zipWithNext().forEach { (a, b) -> assertEquals(76.0, b - a, 1e-9, "$n: 76 apart") }
+            }
+            // Filled row by row in that order, left to right.
+            assertEquals(points, points.sortedWith(compareBy({ it.y }, { it.x })), "$n: rows filled in order")
         }
+        assertEquals(listOf("a" to Point(hook.x, hook.y + 70)), placesUnder(testRules, hook, listOf(Player("a", 0))))
+        assertEquals(
+            listOf(Point(hook.x - 76, hook.y + 70), Point(hook.x, hook.y + 70), Point(hook.x + 76, hook.y + 70), Point(hook.x, hook.y + 128)),
+            placesUnder(testRules, hook, List(4) { Player("p$it", it) }).map { it.second }
+        )
+        assertEquals(emptyList<Pair<String, Point>>(), placesUnder(testRules, hook, emptyList()))
+    }
+
+    @Test
+    fun `Places under a hook - 30 fish on each hook share no point, and a place past the swim bounds is clamped`() {
+        val all = testRules.hooks.flatMap { h -> placesUnder(testRules, h, fish(30)).map { it.second } }
+        assertEquals(120, all.toSet().size)
+        val corner = placesUnder(testRules, Point(30.0, 850.0), fish(9)).map { it.second }
+        assertTrue(corner.all { testRules.clamp(it) == it })
+        assertTrue(corner.any { it.x == 20.0 } && corner.any { it.y == 880.0 })
+    }
+
+    @Test
+    fun `Places under a hook - each fish that bit swims from its hook's point to its place from the result, a fish that did not bite keeps its swim`() {
+        // Streaks before this result: p1 2, p0 1, so p1 stands first; both bite hook 1, wrong, so both are 0 after it
+        // and an order by the streak after would put p0 first.
+        val start = room(5).let { it.copy(players = it.players.map { p -> p.copy(streak = mapOf("p0" to 1, "p1" to 2)[p.id] ?: 0) }) }
+        val r = run(start)
+        r.tap("p0", hook(1), START)
+        r.tap("p1", hook(1), START + 10)
+        r.tap("p2", hook(0), START + 20)
+        r.tap("p3", spot(900.0, 700.0), START + 30)
+        r.tap("p4", hook(3), DEADLINE - 10) // still swimming at the deadline: it bites at the end
+        val p3Swim = r.swims("p3").last().swim
+        val p4Tap = r.swims("p4").last().swim
+        val seqs = (0..4).associate { "p$it" to r.swims("p$it").last().swim.seq }
+        r.wake(DEADLINE)
+        assertEquals(setOf("p0", "p1", "p2", "p4"), r.room.hook.answers.keys)
+        val h1 = testRules.hooks[1]
+        val h0 = testRules.hooks[0]
+        val h3 = testRules.hooks[3]
+        assertEquals(Swim(h1, Point(h1.x - 38, h1.y + 70), DEADLINE, null, seqs.getValue("p1")), r.room.swims.getValue("p1"))
+        assertEquals(Swim(h1, Point(h1.x + 38, h1.y + 70), DEADLINE, null, seqs.getValue("p0")), r.room.swims.getValue("p0"))
+        assertEquals(Swim(h0, Point(h0.x, h0.y + 70), DEADLINE, null, seqs.getValue("p2")), r.room.swims.getValue("p2"))
+        // p4 was still on its way at the deadline: its place swim starts where it was then, not at the hook's point.
+        val p4At = positionAt(p4Tap, DEADLINE, testRules.speed)
+        assertTrue(p4At != h3)
+        assertEquals(Swim(p4At, Point(h3.x, h3.y + 70), DEADLINE, null, seqs.getValue("p4")), r.room.swims.getValue("p4"))
+        assertEquals(p3Swim, r.room.swims.getValue("p3"))
+        assertEquals(5L, r.room.tapSeq)
+        assertEquals(listOf(0, 0), listOf(r.player("p0").streak, r.player("p1").streak))
+
+        // The next question: a fish answers from its place, its arrival worked out from there.
+        val next = Run(r.room).apply(openHook(r.room, 2, question, DEADLINE + 15_000, inOrder()))
+        val cs = next.room.hook.clockStart
+        assertEquals(Point(h1.x + 38, h1.y + 70), positionAt(next.room.swims.getValue("p0"), cs, testRules.speed))
+        assertNull(next.room.swims.getValue("p0").hook)
+        next.tap("p0", hook(0), cs)
+        val tapSwim = next.swims("p0").last().swim
+        assertEquals(Swim(Point(h1.x + 38, h1.y + 70), h0, cs, 0, 6), tapSwim)
+        next.wake(arrivesAt(tapSwim, testRules.speed))
+        assertEquals(arrivesAt(tapSwim, testRules.speed), next.room.hook.answers.getValue("p0").at)
+        next.wake(next.room.hook.deadline)
+        // Standing on a place, a fish that does not tap gives no answer.
+        assertEquals(setOf("p0"), next.room.hook.answers.keys)
     }
 
     @Test

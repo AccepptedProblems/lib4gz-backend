@@ -159,7 +159,8 @@ application:
     max-players: 30               # player rows a room holds, a playing host included
     lead-in-ms: 5000              # a question shows this long before its clock starts
     reveal-ms: 5000
-    break-ms: 5000                # open sea after every reveal but the last
+    break-ms: 10000               # open sea after every reveal but the last
+    start-ms: 4000                # open sea after Start before question 1: the countdown
     pause-max-ms: 300000          # a pause lifts by itself after this
     empty-end-ms: 300000          # a started game with no player connected this long ends early
     restart-wait-ms: 20000        # after a restart, from the first player's return

@@ -33,7 +33,8 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * 1. Handshake: refused with 503 while `max-unsigned` connections are not signed in yet.
  * 2. Open: takes one of the `max-unsigned` places, exactly, or closes with [LiveProtocol.TRY_LATER].
- * 3. The first message must be `auth` with a good token within `sign-in-ms`, else 4001.
+ * 3. The first message must be `auth` with a good token within `sign-in-ms`, else 4001; an `auth` whose
+ *    `choose` or `check` is there and not a boolean is 4008.
  * 4. The enrolment check runs on Reactor's bounded elastic threads; messages that arrive meanwhile
  *    wait, in order, and reach [rooms] after [FisherLiveRooms.signedIn]. Not enrolled: 4004.
  * 5. Signed in: the place is given back, and a connection silent for `silent-ms` is dropped.
@@ -182,12 +183,19 @@ class FisherLiveHandler(
 
     /** Under the connection's lock. */
     private fun signIn(connection: Connection, message: LiveProtocol.Message) {
+        // A shape check, before the token's: a `choose` or a `check` that is not a boolean is not understood.
+        val choose = message.body.get("choose")
+        if (message.t == LiveProtocol.AUTH && choose != null && !choose.isBoolean) return notUnderstood(connection)
+        val check = message.body.get("check")
+        if (message.t == LiveProtocol.AUTH && check != null && !check.isBoolean) return notUnderstood(connection)
         val token = message.body.get("token")?.takeIf { it.isTextual }?.asText()
         val userId = if (message.t == LiveProtocol.AUTH && token != null) userIdOf(token) else null
         if (userId == null) {
             connection.close(LiveProtocol.SIGN_IN_FAILED, "Sign-in failed. Sign in again.")
             return
         }
+        connection.chooses = choose?.booleanValue() == true
+        connection.checks = check?.booleanValue() == true
         connection.signedInAs = userId
         connection.state = State.CHECKING
         connection.lastHeard = System.nanoTime()
@@ -293,6 +301,8 @@ class FisherLiveHandler(
         @Volatile var lastHeard: Long = opened
         @Volatile var state: State = State.UNSIGNED
         @Volatile var signedInAs: String? = null
+        @Volatile override var chooses: Boolean = false
+        @Volatile override var checks: Boolean = false
         val holdsPlace = AtomicBoolean(false)
         val waiting = ArrayList<LiveProtocol.Message>()
 

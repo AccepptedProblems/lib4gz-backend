@@ -27,7 +27,8 @@ class LiveRooms(
     backend: LiveBackend,
     private val clock: LiveClock,
     saveRetryMs: List<Long> = SAVE_RETRY_MS,
-    graceMs: Long = GRACE_MS
+    graceMs: Long = GRACE_MS,
+    checkWaitMs: Long = CHECK_WAIT_MS
 ) : FisherLiveRooms, DisposableBean {
 
     private val rooms = ConcurrentHashMap<String, LiveRoom>()
@@ -40,11 +41,17 @@ class LiveRooms(
         executeExistingDelayedTasksAfterShutdownPolicy = false
     }
     private val env = RoomEnv(
-        rules, backend, clock, SecureRandom(), roomThreads, blocking, saves, timer, saveRetryMs, graceMs,
+        rules, backend, clock, SecureRandom(), roomThreads, blocking, saves, timer, saveRetryMs, graceMs, checkWaitMs,
         retire = { room -> rooms.remove(room.courseId, room) }
     )
 
     override fun signedIn(person: LiveHandle) {
+        // A check joins nothing and makes no room: the course's room in memory, if any, reads its row and closes it.
+        if (person.checks) {
+            val room = rooms[person.courseId] ?: return person.close(LiveProtocol.CHECKED, CHECKED)
+            room.check(person)
+            return
+        }
         // Inside compute, so a room cannot leave the registry between being found and being told.
         rooms.compute(person.courseId) { courseId, room ->
             (room ?: LiveRoom(courseId, env)).also {
@@ -93,11 +100,15 @@ class LiveRooms(
         /** How long a room whose game is over waits for its last connections to close. */
         const val GRACE_MS = 10_000L
 
+        /** How long arrivals wait for a check of the row; past it they join unread until that check answers. */
+        const val CHECK_WAIT_MS = 2_000L
+
         private const val NOT_UNDERSTOOD = "A message was too large or not understood."
+        internal const val CHECKED = "Checked."
 
         /**
          * The shapes the engine does not check: `tap` a finite `x` and `y` or an integer `hook`, `answer` a
-         * string `text`, `look` a string `id`, `mode` a boolean `plays`. Null when wrong.
+         * string `text`, `look` a string `id`, `mode` a boolean `plays`, `enter` a string `look`. Null when wrong.
          */
         fun command(message: LiveProtocol.Message): Command? {
             val body = message.body
@@ -111,6 +122,7 @@ class LiveRooms(
                 LiveProtocol.END -> Command.End
                 LiveProtocol.TAP -> tap(body)?.let { Command.Tap(it) }
                 LiveProtocol.ANSWER -> body.get("text")?.takeIf { it.isTextual }?.let { Command.Answer(it.asText()) }
+                LiveProtocol.ENTER -> body.get("look")?.takeIf { it.isTextual }?.let { Command.Enter(it.asText()) }
                 else -> null
             }
         }

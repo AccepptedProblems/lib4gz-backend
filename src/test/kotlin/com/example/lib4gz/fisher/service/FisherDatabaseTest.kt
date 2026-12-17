@@ -628,6 +628,7 @@ class FisherDatabaseTest {
         var wakeAt: Long? = null
         var startCopy: List<FisherGameQuestion>? = null
         val saves = mutableListOf<Pair<Out.Save, SaveResult>>()
+        val answers = mutableListOf<SaveAnswer>()
         val outs = mutableListOf<Out>()
 
         init {
@@ -642,7 +643,9 @@ class FisherDatabaseTest {
             for (o in step.out) {
                 outs += o
                 if (o is Out.Save) {
-                    val result = fisherGameStore.save(gameId, counter, o, startCopy.takeIf { o.kind == SaveKind.START })
+                    val answer = fisherGameStore.save(gameId, counter, o, startCopy.takeIf { o.kind == SaveKind.START })
+                    answers += answer
+                    val result = answer.result
                     saves += o to result
                     apply(saveDone(game, o.id, result, at), at)
                 }
@@ -670,7 +673,10 @@ class FisherDatabaseTest {
         return quiz
     }
 
-    /** Opens a room of [quiz], takes it over, lets three players join and the host try Play then Watch, and starts. */
+    /**
+     * Opens a room of [quiz], takes it over, lets three players join and the host try Play then Watch, and starts:
+     * the start countdown runs to its end, so question 1 is open.
+     */
     private fun Fixture.started(quiz: String, players: List<String>): Live {
         val room = open(quiz)
         var t = now + 1000
@@ -686,6 +692,8 @@ class FisherDatabaseTest {
         live.startCopy = start.copy
         live.apply(askStart(live.game, owner, start.questions, t + 3, Random(3)), t + 3)
         assertTrue(live.saves.all { it.second == SaveResult.OK }, live.saves.toString())
+        assertTrue(live.game.rest?.first == true, "the start countdown runs")
+        live.wakeUntil { live.game.room.round != null }
         return live
     }
 
@@ -738,12 +746,55 @@ class FisherDatabaseTest {
 
         // A retried END with the same counter writes the same row again and is not refused.
         val end = live.saves.last().first
-        assertEquals(SaveResult.OK, fisherGameStore.save(live.gameId, live.counter, end))
+        assertEquals(SaveResult.OK, fisherGameStore.save(live.gameId, live.counter, end).result)
         assertEquals(ended.ranking.map { it.id }, fisherGameService.ranking(f.course, live.gameId, f.owner).block()!!.ranking.map { it.id })
 
         // The ranking outlives its quiz.
         fisherQuizService.deleteQuiz(f.course, quiz, f.owner).block()
         assertEquals(3, fisherGameService.ranking(f.course, live.gameId, f.owner).block()!!.ranking.size)
+    }
+
+    @Test
+    fun `a JOIN save of a running game writes the newcomer's row, the later saves keep it, and the ranking places it`() {
+        val f = Fixture()
+        val quiz = f.twoQuestionQuiz()
+        val (an, binh, chi) = listOf(f.person("An"), f.person("Binh"), f.person("Chi"))
+        val live = f.started(quiz, listOf(an, binh))
+        val q1 = live.opened()
+
+        // Chi joins inside question 1's clock: a JOIN save of a RUNNING game.
+        val at = q1.opensAt + 100
+        live.apply(join(live.game, chi, "koi", at), at)
+        val (save, result) = live.saves.last()
+        assertEquals(SaveKind.JOIN to SaveResult.OK, save.kind to result)
+        assertEquals(EngineState.RUNNING, save.saved.state)
+        assertEquals("RUNNING", state(live.gameId)["state"])
+        val row = jdbc.queryForMap(
+            "SELECT course_id, look, slot, points, streak, right_ms, slimed, place FROM fisher_game_players WHERE game_id = ? AND user_id = ?",
+            live.gameId, chi
+        )
+        // Slots 0 and 1 are An's and Binh's, 2 the watching host's.
+        assertEquals(mapOf<String, Any?>("course_id" to f.course, "look" to "koi", "slot" to 3, "points" to 0, "streak" to 0, "right_ms" to 0L, "slimed" to false, "place" to null), row)
+
+        // Question 1 goes on without Chi; Chi plays question 2.
+        live.playHook(right = an, wrong = binh)
+        assertEquals(setOf(an, binh), live.game.room.round!!.members)
+        live.wakeUntil { live.game.room.round?.n == 2 }
+        val net = live.opened()
+        assertEquals(setOf(an, binh, chi), live.game.room.round!!.members)
+        live.apply(gameAnswer(live.game, an, "blue", net.opensAt + 100), net.opensAt + 100)
+        live.apply(gameAnswer(live.game, chi, "blue", net.opensAt + 200), net.opensAt + 200)
+        live.apply(gameAnswer(live.game, binh, "red", net.opensAt + 300), net.opensAt + 300)
+        live.wakeUntil { live.game.state == EngineState.FINISHED }
+        assertTrue(live.saves.all { it.second == SaveResult.OK }, live.saves.toString())
+
+        val ranking = fisherGameService.ranking(f.course, live.gameId, f.owner).block()!!
+        assertEquals(listOf(an, chi, binh), ranking.ranking.map { it.id })
+        assertEquals(listOf(1, 2, 3), ranking.ranking.map { it.place })
+        val rows = jdbc.queryForList("SELECT user_id, slot, look FROM fisher_game_players WHERE game_id = ? ORDER BY slot", live.gameId)
+        assertEquals(listOf(an, binh, f.owner, chi), rows.map { it["user_id"] })
+        assertEquals("koi", rows.last()["look"])
+        assertEquals(listOf(live.gameId to 3), fisherGameService.pageFinished(f.course, f.owner, null, null).block()!!.items.map { it.id to it.players })
     }
 
     @Test
@@ -846,12 +897,12 @@ class FisherDatabaseTest {
         val first = f.open(quiz)
         val taken = fisherGameStore.takeOver(first.id, f.now + 1)!!
         val running = taken.saved.copy(state = EngineState.RUNNING, startedAt = f.now + 2, lastActivity = f.now + 2)
-        assertEquals(SaveResult.OK, fisherGameStore.save(first.id, taken.counter, Out.Save(1, SaveKind.QUESTION_END, running)))
+        assertEquals(SaveResult.OK, fisherGameStore.save(first.id, taken.counter, Out.Save(1, SaveKind.QUESTION_END, running)).result)
         val end = running.copy(state = EngineState.FINISHED, finishedAt = f.now + 3, lastActivity = f.now + 3)
-        assertEquals(SaveResult.OK, fisherGameStore.save(first.id, taken.counter, Out.Save(2, SaveKind.END, end)))
+        assertEquals(SaveResult.OK, fisherGameStore.save(first.id, taken.counter, Out.Save(2, SaveKind.END, end)).result)
 
         val after = running.copy(done = 1, lastActivity = f.now + 4)
-        assertEquals(SaveResult.REFUSED, fisherGameStore.save(first.id, taken.counter, Out.Save(3, SaveKind.QUESTION_END, after)))
+        assertEquals(SaveResult.REFUSED, fisherGameStore.save(first.id, taken.counter, Out.Save(3, SaveKind.QUESTION_END, after)).result)
         val finished = state(first.id)
         assertEquals("FINISHED", finished["state"])
         assertEquals(0, finished["questions_done"])
@@ -861,10 +912,10 @@ class FisherDatabaseTest {
         val second = f.open(quiz)
         val lobby = fisherGameStore.takeOver(second.id, f.now + 5)!!
         val closed = lobby.saved.copy(state = EngineState.CLOSED, finishedAt = f.now + 6)
-        assertEquals(SaveResult.OK, fisherGameStore.save(second.id, lobby.counter, Out.Save(1, SaveKind.CLOSE, closed)))
+        assertEquals(SaveResult.OK, fisherGameStore.save(second.id, lobby.counter, Out.Save(1, SaveKind.CLOSE, closed)).result)
         val an = f.person("An")
         val join = lobby.saved.copy(players = listOf(com.example.lib4gz.fisher.engine.SavedPlayer(an, "clown", 0, 0, 0, 0, false)))
-        assertEquals(SaveResult.REFUSED, fisherGameStore.save(second.id, lobby.counter, Out.Save(2, SaveKind.JOIN, join)))
+        assertEquals(SaveResult.REFUSED, fisherGameStore.save(second.id, lobby.counter, Out.Save(2, SaveKind.JOIN, join)).result)
         assertEquals("CLOSED", state(second.id)["state"])
         assertTrue(jdbc.queryForList("SELECT user_id FROM fisher_game_players WHERE game_id = ?", String::class.java, second.id).isEmpty())
     }
@@ -887,6 +938,87 @@ class FisherDatabaseTest {
         assertEquals(listOf(an), jdbc.queryForList("SELECT user_id FROM fisher_game_players WHERE game_id = ?", String::class.java, room.id))
         // A closed game is not taken over again.
         assertNull(fisherGameStore.takeOver(room.id, f.now + 4))
+    }
+
+    private fun closedByHost(gameId: String): Boolean =
+        jdbc.queryForObject("SELECT closed_by_host FROM fisher_games WHERE id = ?", Boolean::class.java, gameId)!!
+
+    @Test
+    fun `a save refused after the host's close of a lobby or a running game answers with the host's mark`() {
+        val f = Fixture()
+        val lobby = f.open(f.readyQuiz())
+        val live = Live(lobby.id, f.now + 1)
+        fisherGameService.closeRoom(f.course, lobby.id, f.owner).block()
+        assertTrue(closedByHost(lobby.id))
+        val an = f.person("An")
+        live.apply(join(live.game, an, "clown", f.now + 2), f.now + 2)
+        assertEquals(SaveAnswer(SaveResult.REFUSED, closedByHost = true), live.answers.last())
+        assertTrue(live.outs.any { it is Out.Stop })
+
+        val quiz = f.twoQuestionQuiz()
+        val running = f.started(quiz, listOf(f.person("Binh"), f.person("Chi")))
+        assertTrue(running.answers.all { it == SaveAnswer(SaveResult.OK) }, running.answers.toString())
+        fisherGameService.closeRoom(f.course, running.gameId, f.owner).block()
+        assertEquals("FINISHED", state(running.gameId)["state"])
+        assertTrue(closedByHost(running.gameId))
+        running.wakeUntil { running.saves.last().second != SaveResult.OK }
+        assertEquals(SaveAnswer(SaveResult.REFUSED, closedByHost = true), running.answers.last())
+    }
+
+    @Test
+    fun `a save refused after an expiry or a takeover answers with no mark, and a late close does not set it`() {
+        val f = Fixture()
+        val quiz = f.twoQuestionQuiz()
+        val live = f.started(quiz, listOf(f.person("An")))
+        // Quiet past the game's expiry; a REST read finds it and finishes it early.
+        jdbc.update("UPDATE fisher_games SET last_activity_at = ? WHERE id = ?", f.now - fisherProperties.gameExpiryMs - 60_000, live.gameId)
+        fisherGameService.openRoomOf(f.course, f.owner).block()
+        assertEquals("FINISHED", state(live.gameId)["state"])
+        live.wakeUntil { live.saves.last().second != SaveResult.OK }
+        assertEquals(SaveAnswer(SaveResult.REFUSED, closedByHost = false), live.answers.last())
+        // The host's Close room after the expiry leaves the ended game as it is.
+        val before = state(live.gameId)
+        fisherGameService.closeRoom(f.course, live.gameId, f.owner).block()
+        assertEquals(before, state(live.gameId))
+        assertEquals(false, closedByHost(live.gameId))
+
+        // Another server takes a game over: the first server's save is refused, and nobody closed anything.
+        val room = f.open(quiz)
+        val first = Live(room.id, f.now + 1)
+        fisherGameStore.takeOver(room.id, f.now + 2)!!
+        first.apply(join(first.game, f.person("Binh"), "koi", f.now + 3), f.now + 3)
+        assertEquals(SaveAnswer(SaveResult.REFUSED, closedByHost = false), first.answers.last())
+    }
+
+    @Test
+    fun `a live room's check is OK while its takeover holds, REFUSED with the host's mark after the host's close, and with none after another takeover, writing nothing`() {
+        val f = Fixture()
+        val quiz = f.twoQuestionQuiz()
+        val live = f.started(quiz, listOf(f.person("An")))
+        val before = state(live.gameId)
+        assertEquals(SaveAnswer(SaveResult.OK), fisherGameStore.check(live.gameId, live.counter))
+        assertEquals(before, state(live.gameId))
+        fisherGameService.closeRoom(f.course, live.gameId, f.owner).block()
+        assertEquals(SaveAnswer(SaveResult.REFUSED, closedByHost = true), fisherGameStore.check(live.gameId, live.counter))
+
+        val room = f.open(quiz)
+        val first = Live(room.id, f.now + 1)
+        fisherGameStore.takeOver(room.id, f.now + 2)!!
+        assertEquals(SaveAnswer(SaveResult.REFUSED, closedByHost = false), fisherGameStore.check(room.id, first.counter))
+        assertEquals(SaveAnswer(SaveResult.REFUSED), fisherGameStore.check("fgm_missing", 1))
+    }
+
+    @Test
+    fun `closed_by_host is a boolean not null defaulting to false, and a row written without it reads false`() {
+        val column = jdbc.queryForMap(
+            "SELECT data_type, is_nullable, column_default FROM information_schema.columns " +
+                "WHERE table_schema = current_schema() AND table_name = 'fisher_games' AND column_name = 'closed_by_host'"
+        )
+        assertEquals(mapOf("data_type" to "boolean", "is_nullable" to "NO", "column_default" to "false"), column)
+        val f = Fixture()
+        // Written as the server of before V18 writes a game: no closed_by_host in the insert.
+        val old = f.lobby(f.course, f.readyQuiz())
+        assertEquals(false, closedByHost(old))
     }
 
     @Test

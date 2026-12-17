@@ -9,7 +9,11 @@ import com.fasterxml.jackson.databind.node.ObjectNode
 /** The plan's Live messages: every message name and close code of the live connection, in this one place. */
 object LiveProtocol {
 
-    /** Message names from the browser. */
+    /**
+     * Message names from the browser. `auth` carries `token`, and may carry `choose`, a boolean (any other type is
+     * not understood): true from a page that can show the fish screen, which a new person of a running game is
+     * then asked to pass with `choose` before joining.
+     */
     const val AUTH = "auth"
     const val LOOK = "look"
     const val MODE = "mode"
@@ -20,6 +24,8 @@ object LiveProtocol {
     const val TAP = "tap"
     const val ANSWER = "answer"
     const val PING = "ping"
+    /** The fish picked on the fish screen, after `choose`: `look`, a string. */
+    const val ENTER = "enter"
 
     /** Message names from the server. Their fields are built in `LiveMessages` alone. */
     const val JOINED = "joined"
@@ -36,9 +42,11 @@ object LiveProtocol {
     const val RESUMED = "resumed"
     const val ENDED = "ended"
     const val PONG = "pong"
+    /** In place of `joined`, to a new person of a running game whose `auth` asked for it: pick a fish, then `enter`. */
+    const val CHOOSE = "choose"
 
     /** Every `t` a browser may send. Anything else is not understood (4008). */
-    val FROM_BROWSER: Set<String> = setOf(AUTH, LOOK, MODE, START, PAUSE, RESUME, END, TAP, ANSWER, PING)
+    val FROM_BROWSER: Set<String> = setOf(AUTH, LOOK, MODE, START, PAUSE, RESUME, END, TAP, ANSWER, PING, ENTER)
 
     /**
      * Frames one connection may send in one second, parts of a message and pings included; one more closes
@@ -59,6 +67,19 @@ object LiveProtocol {
     const val ROOM_CLOSED = 4003
     const val REFUSED = 4004
     const val NOT_UNDERSTOOD = 4008
+
+    /**
+     * The reason of the [ROOM_CLOSED] close when a room stops because its save was refused and the game's row says
+     * its host closed it over REST. The web app compares a 4003's reason with exactly this sentence; a close frame's
+     * reason holds at most 123 bytes.
+     */
+    const val HOST_CLOSED = "The host closed the room."
+
+    /**
+     * The close of a check connection (`auth` with `check: true`) once the course's room has read its row, or at once
+     * when the course has no room here. Only a check connection gets it; the page that sent it reads nothing from it.
+     */
+    const val CHECKED = 1000
 
     /** Codes outside the plan's table, which the browser treats as "reconnect with back-off". */
     const val SILENT = 1001          // going away: nothing heard for silent-ms, or a send that could not get through

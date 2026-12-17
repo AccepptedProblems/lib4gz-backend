@@ -37,6 +37,9 @@ object LiveMessages {
         "snapshot" to snapshot
     )
 
+    /** To a new person of a running game who can pick a fish: [look] is the fish they start with, marked on the fish screen. */
+    fun choose(look: String) = msg(P.CHOOSE, "look" to look)
+
     fun roster(players: List<RosterEntry>, names: (String) -> String) = msg(
         P.ROSTER,
         "players" to players.map {
@@ -111,8 +114,15 @@ object LiveMessages {
         )
     }
 
-    /** A break began: open sea until `until`; `rainbow` and `slimed` are what the next `question` will carry. */
-    fun rest(o: Out.Break) = msg(P.BREAK, "until" to o.until, "rainbow" to o.rainbow, "slimed" to o.slimed)
+    /**
+     * A break began: open sea until `until`; `rainbow` and `slimed` are what the next `question` will carry. `first`
+     * is written only for the start countdown, and only as true, so a page that knows no such field reads a break.
+     */
+    fun rest(o: Out.Break): Map<String, Any?> {
+        val fields = mutableListOf<Pair<String, Any?>>("until" to o.until, "rainbow" to o.rainbow, "slimed" to o.slimed)
+        if (o.first) fields += "first" to true
+        return msg(P.BREAK, *fields.toTypedArray())
+    }
 
     fun paused(until: Long?) = msg(P.PAUSED, "until" to until)
 
@@ -131,11 +141,13 @@ object LiveMessages {
 
     /**
      * The `snapshot` of `joined`: [s] with its swims already filtered. `question`, `swims`, `count`, `clock`,
-     * `reveal` and `break` hold the messages themselves, `t` included; [bitten] is [reveal]'s.
+     * `reveal` and `break` hold the messages themselves, `t` included; [bitten] is [reveal]'s. The `question` alone
+     * may carry one field more, `member: false`, when the reader is a player who is not a member of it; a member
+     * and a watching host get no `member` field, and the live `question` message never has one.
      */
     fun snapshot(s: Snapshot, bitten: Map<String, Int>) = linkedMapOf(
         "phase" to phase(s.phase),
-        "question" to s.question?.let(::question),
+        "question" to s.question?.let { q -> if (s.member) question(q) else question(q) + ("member" to false) },
         "swims" to s.swims.map(::swim),
         "answered" to s.answered,
         "count" to s.count?.let(::count),
