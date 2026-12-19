@@ -20,7 +20,11 @@ transitions live on `Submission`), `service/LessonSubmissionsService.kt`.
 - A DRAFT write must not bump the SUBMISSION freshness token, or autosave would empty the
   teacher's cache every two seconds. `common/freshness/` enforces this.
 - Access uses the same two helpers as `courses/`. The owning course is found with
-  `ExerciseService.getCourseIdByExercise`.
+  `ExerciseService.getCourseIdByExercise`, or from a loaded submission's
+  `exercise.lesson.module.course`.
+- Saving answers and hand-in both refuse a caller who is not `isEnrolledInCourse`, with the
+  same 403 sentence; hand-in checks ownership first. A removed member keeps an INACTIVE
+  enrolment and their submission, so ownership alone does not prove membership.
 - A teacher sees every submission of an exercise and a learner sees only their own, from
   the same endpoint.
 - `listLessonExercises` and `LessonSubmissionsService` issue a fixed number of queries.
@@ -134,7 +138,7 @@ transitions live on `Submission`), `service/LessonSubmissionsService.kt`.
 - `./gradlew test --tests "com.example.lib4gz.exercise.*"`.
 - `exercise/service/SubmissionServiceImplTest.kt` covers saving answers with mocked
   repositories and entity manager: calls on them, what is persisted and in what order, and the
-  refusals. It counts calls, not SQL.
+  refusals; and hand-in's ownership and enrolment checks. It counts calls, not SQL.
 - `exercise/repo/StudentAnswerDatabaseTest.kt` runs only inside the migration check: it proves the
   one-answer key.
 - Open answer and photos: `ExerciseServiceImplTest` (the built-in question, the type lock, the photos on a lesson's list),
@@ -142,4 +146,4 @@ transitions live on `Submission`), `service/LessonSubmissionsService.kt`.
   `AttachmentSweepJobTest` and `ExerciseDeletePhotosTest` run in plain `./gradlew test`.
   `AttachmentDatabaseTest`, `AttachmentReadDatabaseTest` and `AttachmentDeleteDatabaseTest` run
   only in the migration check: they prove the locks and the SQL of the reads and marks.
-- Status transitions and approve and request-revision have no test. The lesson review read is tested only for its photos, in the migration check.
+- Approve and request-revision have no test, and hand-in is tested only for who may do it. The lesson review read is tested only for its photos, in the migration check.

@@ -185,6 +185,12 @@ class SubmissionServiceImpl(
                 throw UnauthorizedException("You can only submit your own submission")
             }
 
+            // Refused as saving answers is: a removed member keeps an INACTIVE row and their submission.
+            // The course comes from the loaded submission: entities have no lazy proxies, so no query.
+            if (!enrollmentService.isEnrolledInCourse(submission.exercise.lesson.module.course.id, userId)) {
+                throw UnauthorizedException("You must be enrolled in the course to submit")
+            }
+
             try {
                 submission.submit()
             } catch (e: IllegalArgumentException) {

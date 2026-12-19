@@ -46,7 +46,7 @@ import com.example.lib4gz.exercise.repo.SubmissionAttachmentRepo
 import java.time.Duration
 
 /**
- * Saving answers, against mocked repositories and a mocked entity manager. What is counted is
+ * Saving answers and the hand-in's refusals, against mocked repositories and a mocked entity manager. What is counted is
  * calls on those mocks, not SQL: the commit's dirty check and Hibernate's own loads are not seen.
  */
 class SubmissionServiceImplTest {
@@ -95,7 +95,7 @@ class SubmissionServiceImplTest {
         }
     }
 
-    /** New rows go to `persist`; nothing in this path may call a repository `save`. */
+    /** New rows go to `persist`; nothing in the answer-saving path may call a repository `save`. */
     @AfterEach
     fun noRepositorySave() {
         val saves = repos.flatMap { mockingDetails(it).invocations }.filter { it.method.name.startsWith("save") }
@@ -259,6 +259,51 @@ class SubmissionServiceImplTest {
 
         assertEquals("You must be enrolled in the course to submit", e.message)
         assertEquals(emptyList<Any>(), persisted())
+    }
+
+    private fun handIn(userId: String = "usr_student") = service.submitForReview("sub_1", userId).block()!!
+
+    private fun repositorySaves() =
+        mockingDetails(submissionRepo).invocations.filter { it.method.name.startsWith("save") }
+
+    @Test
+    fun `an owner who is no longer enrolled cannot hand in, and nothing changes or is saved`() {
+        `when`(submissionRepo.findById("sub_1")).thenReturn(Optional.of(submission))
+        `when`(enrollmentService.isEnrolledInCourse("crs_1", "usr_student")).thenReturn(false)
+
+        val e = assertThrows(UnauthorizedException::class.java) { handIn() }
+
+        assertEquals("You must be enrolled in the course to submit", e.message)
+        assertEquals(SubmissionStatus.DRAFT, submission.status)
+        assertEquals(null, submission.submittedAt)
+        assertEquals(emptyList<Any>(), repositorySaves())
+        assertEquals(emptyList<Any>(), persisted())
+    }
+
+    @Test
+    fun `an enrolled owner hands in`() {
+        `when`(submissionRepo.findById("sub_1")).thenReturn(Optional.of(submission))
+        `when`(submissionRepo.save(submission)).thenReturn(submission)
+
+        val response = handIn()
+
+        assertEquals(SubmissionStatus.SUBMITTED, submission.status)
+        assertEquals(SubmissionStatus.SUBMITTED, response.status)
+        assertEquals(1, repositorySaves().size)
+        // Hand-in saves through the repository; the after-each check guards the answer-saving path only.
+        clearInvocations(submissionRepo)
+    }
+
+    @Test
+    fun `someone else's submission is refused for ownership before enrolment is asked`() {
+        `when`(submissionRepo.findById("sub_1")).thenReturn(Optional.of(submission))
+
+        val e = assertThrows(UnauthorizedException::class.java) { handIn("usr_other") }
+
+        assertEquals("You can only submit your own submission", e.message)
+        assertEquals(0, mockingDetails(enrollmentService).invocations.count { it.method.name == "isEnrolledInCourse" })
+        assertEquals(SubmissionStatus.DRAFT, submission.status)
+        assertEquals(emptyList<Any>(), repositorySaves())
     }
 
     @Test
