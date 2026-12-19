@@ -24,7 +24,8 @@ cheap question before reusing what it has cached. The read endpoint is in
 - A course, module, lesson or exercise delete hides its children with bulk updates, which
   fire no event. The parent's own delete event carries the bumps for its descendants:
   `toPendingBump(entity, deleted = true)`. A new child level needs its types added there.
-- Clients compare tokens by equality only. A token of 0 means "never changed".
+- Clients compare tokens by equality only. A token of 0 means "never changed". A token of -1
+  means the caller may not read that type, and the client neither serves nor stores for it.
 
 ## Gotchas
 

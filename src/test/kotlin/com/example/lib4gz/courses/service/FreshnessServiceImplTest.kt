@@ -52,7 +52,7 @@ class FreshnessServiceImplTest {
         givenCourse(course(Visibility.PUBLIC))
         `when`(freshnessRepo.findByCourseId("crs_1")).thenReturn(emptyList())
 
-        val response = service.getLastUpdates("crs_1", "usr_student").block()!!
+        val response = service.getLastUpdates("crs_1", "usr_creator").block()!!
 
         assertEquals("crs_1", response.courseId)
         assertEquals(FreshnessResourceType.entries.size, response.lastUpdates.size)
@@ -69,7 +69,7 @@ class FreshnessServiceImplTest {
             )
         )
 
-        val response = service.getLastUpdates("crs_1", "usr_student").block()!!
+        val response = service.getLastUpdates("crs_1", "usr_creator").block()!!
 
         assertEquals(123L, response.lastUpdates[FreshnessResourceType.LESSON])
         assertEquals(456L, response.lastUpdates[FreshnessResourceType.SYLLABUS])
@@ -141,5 +141,117 @@ class FreshnessServiceImplTest {
 
         val response = service.getLastUpdates("crs_1", "usr_creator").block()!!
         assertEquals("crs_1", response.courseId)
+    }
+
+    private fun givenRealTokens() {
+        `when`(freshnessRepo.findByCourseId("crs_1")).thenReturn(
+            FreshnessResourceType.entries.mapIndexed { i, type ->
+                CourseResourceFreshness(courseId = "crs_1", resourceType = type, lastUpdate = 1000L + i)
+            }
+        )
+    }
+
+    private fun realToken(type: FreshnessResourceType) = 1000L + type.ordinal
+
+    private fun givenEnrollment(course: Course, userId: String, status: EnrollmentStatus?) {
+        val user = if (userId == creator.id) creator else student
+        `when`(enrollmentRepo.findByCourse_IdAndUser_Id("crs_1", userId)).thenReturn(
+            status?.let { Enrollment(course = course, user = user, role = EnrollmentRole.LEARNER, status = it) }
+        )
+    }
+
+    private fun assertOnlySyllabusReal(userId: String) {
+        val response = service.getLastUpdates("crs_1", userId).block()!!
+        FreshnessResourceType.entries.forEach {
+            val expected = if (it == FreshnessResourceType.SYLLABUS) realToken(it) else -1L
+            assertEquals(expected, response.lastUpdates[it], "token of $it")
+        }
+    }
+
+    private fun assertAllReal(userId: String) {
+        val response = service.getLastUpdates("crs_1", userId).block()!!
+        FreshnessResourceType.entries.forEach { assertEquals(realToken(it), response.lastUpdates[it], "token of $it") }
+    }
+
+    @Test
+    fun `public course, no row - real syllabus token, -1 for the rest`() {
+        val publicCourse = course(Visibility.PUBLIC)
+        givenCourse(publicCourse)
+        givenEnrollment(publicCourse, "usr_student", null)
+        givenRealTokens()
+
+        assertOnlySyllabusReal("usr_student")
+    }
+
+    @Test
+    fun `public course, INACTIVE row - real syllabus token, -1 for the rest`() {
+        val publicCourse = course(Visibility.PUBLIC)
+        givenCourse(publicCourse)
+        givenEnrollment(publicCourse, "usr_student", EnrollmentStatus.INACTIVE)
+        givenRealTokens()
+
+        assertOnlySyllabusReal("usr_student")
+    }
+
+    @Test
+    fun `public course, REJECTED row - real syllabus token, -1 for the rest`() {
+        val publicCourse = course(Visibility.PUBLIC)
+        givenCourse(publicCourse)
+        givenEnrollment(publicCourse, "usr_student", EnrollmentStatus.REJECTED)
+        givenRealTokens()
+
+        assertOnlySyllabusReal("usr_student")
+    }
+
+    @Test
+    fun `public course, PENDING row - real syllabus token, -1 for the rest`() {
+        val publicCourse = course(Visibility.PUBLIC)
+        givenCourse(publicCourse)
+        givenEnrollment(publicCourse, "usr_student", EnrollmentStatus.PENDING)
+        givenRealTokens()
+
+        assertOnlySyllabusReal("usr_student")
+    }
+
+    @Test
+    fun `public course, ACTIVE member - all real tokens`() {
+        val publicCourse = course(Visibility.PUBLIC)
+        givenCourse(publicCourse)
+        givenEnrollment(publicCourse, "usr_student", EnrollmentStatus.ACTIVE)
+        givenRealTokens()
+
+        assertAllReal("usr_student")
+    }
+
+    @Test
+    fun `public course, creator with no row - all real tokens`() {
+        val publicCourse = course(Visibility.PUBLIC)
+        givenCourse(publicCourse)
+        givenEnrollment(publicCourse, "usr_creator", null)
+        givenRealTokens()
+
+        assertAllReal("usr_creator")
+    }
+
+    @Test
+    fun `public course, creator whose own row is INACTIVE - all real tokens`() {
+        val publicCourse = course(Visibility.PUBLIC)
+        givenCourse(publicCourse)
+        givenEnrollment(publicCourse, "usr_creator", EnrollmentStatus.INACTIVE)
+        givenRealTokens()
+
+        assertAllReal("usr_creator")
+    }
+
+    @Test
+    fun `private course, INACTIVE row - still denied`() {
+        val privateCourse = course(Visibility.PRIVATE)
+        givenCourse(privateCourse)
+        givenEnrollment(privateCourse, "usr_student", EnrollmentStatus.INACTIVE)
+        givenRealTokens()
+
+        assertThrows(UnauthorizedException::class.java) {
+            service.getLastUpdates("crs_1", "usr_student").block()
+        }
     }
 }

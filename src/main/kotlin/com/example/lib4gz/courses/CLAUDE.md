@@ -32,7 +32,8 @@ Entry points: `service/EnrollmentService.kt` (who may do what), `service/Syllabu
 - A PUBLIC course lets any signed-in user read the course, its syllabus and its
   last-updates. Its modules, lessons and summaries still need an ACTIVE enrollment.
 - `FreshnessService` must authorize exactly as `SyllabusService` does. If they differ,
-  someone can read content they can never validate a cache for.
+  someone can read content they can never validate a cache for. To a caller who is neither
+  the creator nor ACTIVE it answers `-1` for every type except `SYLLABUS`.
 - Creating a course needs the global TEACHER role and enrolls the creator as an ACTIVE
   TEACHER. Anyone else who enrolls starts PENDING until a teacher approves, except through an
   invite link, which makes them ACTIVE at once.

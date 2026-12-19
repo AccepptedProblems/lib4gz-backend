@@ -43,7 +43,9 @@ class FreshnessServiceImpl(
             }
 
             val myEnrollment = enrollmentRepo.findByCourse_IdAndUser_Id(courseId, userId)
-            authorizeReadAccess(course, userId, myEnrollment != null && myEnrollment.status == EnrollmentStatus.ACTIVE)
+            val isActiveEnrolled = myEnrollment != null && myEnrollment.status == EnrollmentStatus.ACTIVE
+            authorizeReadAccess(course, userId, isActiveEnrolled)
+            val isMember = course.createdBy.id == userId || isActiveEnrolled
 
             val byType = freshnessRepo.findByCourseId(courseId)
                 .associate { it.resourceType to it.lastUpdate }
@@ -52,9 +54,16 @@ class FreshnessServiceImpl(
                 courseId = courseId,
                 // Always all types; 0 = "never bumped" is a deterministic server answer
                 // (see LastUpdatesResponse docs for the bootstrap semantics).
-                lastUpdates = FreshnessResourceType.entries.associateWith { byType[it] ?: 0L }
+                lastUpdates = FreshnessResourceType.entries.associateWith {
+                    if (isMember || it == FreshnessResourceType.SYLLABUS) byType[it] ?: 0L else NOT_READABLE_TOKEN
+                }
             )
         }.subscribeOn(Schedulers.boundedElastic())
+    }
+
+    private companion object {
+        /** Token for a type the caller may not read: the client neither serves nor stores a cache entry for it. */
+        const val NOT_READABLE_TOKEN = -1L
     }
 
     /**
