@@ -51,7 +51,8 @@ entity and its table differ.
 - The check below refuses to migrate unless the datasource Spring resolved is on localhost or
   127.0.0.1 (`MigrationCheckGuard.kt`). It also runs `race/service/RaceDatabaseTest.kt`,
   `fisher/service/FisherDatabaseTest.kt`, `fisher/live/FisherLiveDatabaseTest.kt`,
-  `auth/service/RefreshTokenDatabaseTest.kt`, `courses/service/EnrollmentDatabaseTest.kt` and
+  `auth/service/RefreshTokenDatabaseTest.kt`, `courses/service/EnrollmentDatabaseTest.kt`,
+  `courses/service/InviteDatabaseTest.kt`, `courses/service/InviteServiceDatabaseTest.kt` and
   `exercise/repo/StudentAnswerDatabaseTest.kt`, which write rows, and
   `RowLevelSecurityDatabaseTest.kt`, which reads the catalog.
 - The check below proves the entities match the tables. It does not prove a changed check

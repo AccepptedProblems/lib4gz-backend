@@ -43,9 +43,10 @@ Generated from the controllers; there is no hand-written API document. With
 - `scripts/check-docs.sh` fails when a `CLAUDE.md` names a file that no longer exists, and
   lists folders whose code changed without their doc.
 - Tests cover `auth`, `common`, `race`, `fisher` and freshness. Besides freshness, `courses` has
-  tests only for the enrollment page, the course read's pending count and their routing (the page's
-  SQL only in the migration check), and `exercise` has almost none, so any other change there is
-  not verified by `./gradlew test`; say so instead of reporting it checked.
+  tests only for the enrollment page, enrollment Remove, the course read's pending count, the invite link and their
+  routing (the page's SQL and the invite link's writes only in the migration check), and
+  `exercise` has almost none, so any other change there is not verified by `./gradlew test`;
+  say so instead of reporting it checked.
 
 ## Map
 

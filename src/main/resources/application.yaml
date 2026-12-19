@@ -84,6 +84,11 @@ application:
     ttl-ms: 600000              # 10 min
     max-attempts: 5
     resend-cooldown-ms: 60000
+  # A course's invite link lives this many days after a teacher last copied it (InviteProperties).
+  # Blank or unset is forever, the default; 30 or 7 for a month or a week. A link keeps the end date
+  # it was given: a change here reaches only links made or copied afterwards.
+  invite:
+    ttl-days: ${INVITE_LINK_TTL_DAYS:}
   # Lightning Kart. A finish faster than these allow is refused, so they must match the game's own
   # constants in the frontend (lightning-kart engine/constants.ts and track/lap.ts).
   race:

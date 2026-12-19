@@ -20,6 +20,7 @@ import com.example.lib4gz.courses.repo.EnrollmentKey
 import com.example.lib4gz.courses.repo.EnrollmentRepo
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import reactor.core.publisher.Mono
 import reactor.core.scheduler.Schedulers
 import java.time.Instant
@@ -63,8 +64,13 @@ class EnrollmentServiceImpl(
     private val enrollmentRepo: EnrollmentRepo,
     private val courseRepo: CourseRepo,
     private val userRepo: UserRepo,
-    private val enrollmentMapper: EnrollmentMapper
+    private val enrollmentMapper: EnrollmentMapper,
+    private val transactionTemplate: TransactionTemplate
 ) : EnrollmentService {
+
+    companion object {
+        const val ASK_TO_COME_BACK = "Ask your teacher to let you back into this course."
+    }
 
     override fun requestEnrollment(courseId: String, userId: String, request: EnrollmentRequest): Mono<EnrollmentResponse> {
         return Mono.fromCallable {
@@ -158,21 +164,34 @@ class EnrollmentServiceImpl(
         }.subscribeOn(Schedulers.boundedElastic())
     }
 
+    /**
+     * Remove keeps the row as INACTIVE, so a removed person stays out of the link and the join code.
+     * Only a person withdrawing their own PENDING request deletes the row. A teacher of the course,
+     * removing any row (their own included), is treated as a teacher.
+     */
     override fun removeEnrollment(enrollmentId: String, userId: String): Mono<Void> {
         return Mono.fromCallable {
-            val enrollment = enrollmentRepo.findById(enrollmentId).orElseThrow {
-                ResourceNotFoundException("Enrollment not found with id: $enrollmentId")
+            transactionTemplate.execute {
+                // Locked: a Join by link on the same row waits for this, and this waits for it.
+                val enrollment = enrollmentRepo.lockById(enrollmentId)
+                    ?: throw ResourceNotFoundException("Enrollment not found with id: $enrollmentId")
+                val isTeacher = isTeacherInCourse(enrollment.course.id, userId)
+                val isSelf = enrollment.user.id == userId
+                // Every branch authorizes before it writes. Entity writes only: freshness bumps from them.
+                when {
+                    isTeacher || (isSelf && enrollment.status == EnrollmentStatus.ACTIVE) -> {
+                        if (enrollment.status != EnrollmentStatus.INACTIVE) {
+                            enrollment.status = EnrollmentStatus.INACTIVE
+                            enrollmentRepo.saveAndFlush(enrollment)
+                        }
+                    }
+                    // A request withdrawn: nothing was ever granted.
+                    isSelf && enrollment.status == EnrollmentStatus.PENDING -> enrollmentRepo.delete(enrollment)
+                    // REJECTED or INACTIVE: erasing the row would let the person come back as new.
+                    isSelf -> throw UnauthorizedException(ASK_TO_COME_BACK)
+                    else -> throw UnauthorizedException("You can only remove your own enrollment or be a teacher")
+                }
             }
-
-            // Users can remove their own enrollment, or teachers can remove others
-            val isSelf = enrollment.user.id == userId
-            val isTeacher = isTeacherInCourse(enrollment.course.id, userId)
-
-            if (!isSelf && !isTeacher) {
-                throw UnauthorizedException("You can only remove your own enrollment or be a teacher")
-            }
-
-            enrollmentRepo.delete(enrollment)
         }.subscribeOn(Schedulers.boundedElastic()).then()
     }
 

@@ -14,18 +14,34 @@ Entry points: `service/EnrollmentService.kt` (who may do what), `service/Syllabu
     write, and listing a course's enrollments;
   - `isEnrolledInCourse` (creator, or any ACTIVE enrollment): reading modules, lessons and
     summaries.
-- PENDING and REJECTED enrollments grant nothing.
+- PENDING, REJECTED and INACTIVE enrollments grant nothing, and only ACTIVE ones are counted as members
+  or listed as the caller's courses.
+- Remove (`removeEnrollment`) reads the row with `EnrollmentRepo.lockById` in one
+  `transactionTemplate` block and authorizes before it writes:
+
+  | Caller | Row | Result |
+  | --- | --- | --- |
+  | `isTeacherInCourse`, their own row included | any state | INACTIVE; already INACTIVE: no write |
+  | the row's person, not a teacher | PENDING | the row is deleted |
+  | the row's person, not a teacher | ACTIVE | INACTIVE |
+  | the row's person, not a teacher | REJECTED or INACTIVE | 403, "Ask your teacher to let you back into this course." |
+  | anyone else | | 403 |
+
+  The state change is an entity write with `saveAndFlush`. Approve takes any state, INACTIVE
+  included, to ACTIVE. A join-code request by someone who has a row returns that row unchanged.
 - A PUBLIC course lets any signed-in user read the course, its syllabus and its
   last-updates. Its modules, lessons and summaries still need an ACTIVE enrollment.
 - `FreshnessService` must authorize exactly as `SyllabusService` does. If they differ,
   someone can read content they can never validate a cache for.
 - Creating a course needs the global TEACHER role and enrolls the creator as an ACTIVE
-  TEACHER. Anyone else who enrolls starts PENDING until a teacher approves.
+  TEACHER. Anyone else who enrolls starts PENDING until a teacher approves, except through an
+  invite link, which makes them ACTIVE at once.
 - Progress is derived, never stored. A lesson is done when each of its exercises has a
   SUBMITTED or APPROVED submission from the caller; a lesson without exercises does not
   count. The only stored state is the last visited lesson, on the enrollment.
 - `ProgressService.recordVisit` does nothing, without an error, when the caller has no
-  ACTIVE enrollment: the client calls it on every lesson open.
+  ACTIVE enrollment: the client calls it on every lesson open. It reads the row with
+  `EnrollmentRepo.lockByCourseIdAndUserId` and writes it in the same transaction.
 - A last-visited lesson that has been deleted is returned as null, so the client never
   links to a missing lesson.
 - The syllabus and the `?expand=` reads issue a fixed number of queries whatever the course
@@ -39,7 +55,8 @@ Entry points: `service/EnrollmentService.kt` (who may do what), `service/Syllabu
   module or a lesson. A course delete also hides the quizzes of `fisher/`, ends the course's
   unfinished Tangerine Fisher game (`FisherGameEnding.endCourse`), then hides the quizzes'
   questions, before the game questions: the lock order `fisher/` keeps. A new child table needs the `deleted_at` column, the `@Where` filter
-  and a `hide*` line in each ancestor's delete.
+  and a `hide*` line in each ancestor's delete. `course_invites` is the exception: it has none of
+  them, and a hidden course keeps its row.
 - No uniqueness rule on `order_index`. Lists order by position, then `createdAt`. A reorder
   takes every visible id of the parent, rejects any other list with a 400, and rewrites the
   positions as entity writes so freshness sees them.
@@ -54,13 +71,29 @@ Entry points: `service/EnrollmentService.kt` (who may do what), `service/Syllabu
   PENDING enrollments for a teacher of the course, and null for anyone else or without the
   token. `CourseServiceImpl.isTeacher` decides it from the caller's enrollment the read already
   loads, and must match `isTeacherInCourse`.
+- The invite link (`InviteService`): one row per course in `course_invites`. Copy is for
+  `isTeacherInCourse`, checked before the write, and the write is the one statement
+  `CourseInviteRepo.copyToken`; never read the row first and then write. A link is dead when its
+  token is unknown, its `expires_at` is set and not after now, or its course is hidden or gone;
+  every dead link gives the same 404 sentence. The course is read through `CourseRepo.findById`.
+- The preview of a link answers the course title and the creator's name, nothing else.
+- Accepting a link makes the caller an ACTIVE LEARNER: a new row, or a PENDING one turned ACTIVE
+  with its role set to LEARNER. ACTIVE members and the creator change nothing. REJECTED and
+  INACTIVE get a 403. The link never grants TEACHER. Accept checks the link inside its
+  transaction and writes through the `Enrollment` entity with `saveAndFlush`, never native SQL.
+  It reads the caller's enrollment with `EnrollmentRepo.lockByCourseIdAndUserId`, a row lock held
+  until its transaction ends.
+  A `DataIntegrityViolationException` from the write runs the whole transaction block once more,
+  as a new transaction.
 - `Module` and `Lesson` carry `@DynamicUpdate`, so an update writes only the columns it
   changed. A full-row update from an entity loaded before a concurrent delete would write
   `deleted_at` back to null and bring the row back.
 
 ## Gotchas
 
-- Enrollments and summaries are hard-deleted. Courses, modules and lessons are soft-deleted.
+- Summaries are hard-deleted. An enrollment is hard-deleted only when its person withdraws
+  their own PENDING request, and by a course delete's JPA cascade. Courses, modules and lessons
+  are soft-deleted.
 - A lesson delete hard-deletes its summary through the lesson's JPA cascade. A module or
   course delete leaves its lessons' summaries in place: the lessons are already hidden when
   the cascade runs, so it finds none.
@@ -73,6 +106,9 @@ Entry points: `service/EnrollmentService.kt` (who may do what), `service/Syllabu
 ## Verify
 
 `./gradlew test --tests "com.example.lib4gz.courses.*"`. It covers freshness, the enrollment
-page and its routing, and the course read's `pendingCount`. `service/EnrollmentDatabaseTest`
-runs only in the migration check of `src/main/resources/db/migration/CLAUDE.md`. Other
-enrollment, course, lesson and progress logic has no test.
+page and its routing, Remove (`service/EnrollmentServiceImplTest`), the course read's `pendingCount`, and the invite link
+(`service/InviteServiceImplTest`, `controller/InviteControllerRoutingTest`, and
+`controller/InvitePublicRoutesTest` on the real security chain). `service/EnrollmentDatabaseTest`,
+`service/InviteDatabaseTest` and `service/InviteServiceDatabaseTest` run only in the migration
+check of `src/main/resources/db/migration/CLAUDE.md`. Other enrollment, course, lesson and
+progress logic has no test.
