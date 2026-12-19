@@ -3,6 +3,7 @@ package com.example.lib4gz.courses.service
 import com.example.lib4gz.auth.model.entity.User
 import com.example.lib4gz.auth.repo.UserRepo
 import com.example.lib4gz.auth.service.anyValue
+import com.example.lib4gz.auth.service.passThroughTransactionTemplate
 import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
@@ -23,6 +24,8 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import java.util.Optional
 
@@ -30,7 +33,9 @@ class EnrollmentServiceImplTest {
 
     private val enrollmentRepo = mock(EnrollmentRepo::class.java)
     private val courseRepo = mock(CourseRepo::class.java)
-    private val service = EnrollmentServiceImpl(enrollmentRepo, courseRepo, mock(UserRepo::class.java), EnrollmentMapper())
+    private val service = EnrollmentServiceImpl(
+        enrollmentRepo, courseRepo, mock(UserRepo::class.java), EnrollmentMapper(), passThroughTransactionTemplate()
+    )
 
     private val teacher = User(id = "usr_teacher", email = "t@x.com", username = "teacher", name = "Teacher")
     private val student = User(id = "usr_student", email = "s@x.com", username = "student", name = "Student")
@@ -206,5 +211,137 @@ class EnrollmentServiceImplTest {
             assertThrows(BadRequestException::class.java) { page(cursor = raw) }
         }
         assertTrue(calls.isEmpty())
+    }
+
+    // Remove (Q19). The row is read with the locked read by id.
+
+    private val coTeacher = User(id = "usr_co", email = "c@x.com", username = "co", name = "Co")
+    private val stranger = User(id = "usr_other", email = "o@x.com", username = "other", name = "Other")
+
+    /** The row Remove reads, its saves recorded as they were at that moment. */
+    private fun row(owner: User, status: EnrollmentStatus, role: EnrollmentRole = EnrollmentRole.LEARNER): Enrollment {
+        val e = Enrollment(id = "enr_r", course = course, user = owner, role = role, status = status)
+        `when`(enrollmentRepo.lockById("enr_r")).thenReturn(e)
+        return e
+    }
+
+    private val saves = mutableListOf<EnrollmentStatus>()
+
+    private fun recordSaves() {
+        `when`(enrollmentRepo.saveAndFlush(anyValue<Enrollment>())).thenAnswer {
+            val e = it.arguments[0] as Enrollment
+            saves += e.status
+            e
+        }
+    }
+
+    private fun activeCoTeacher() {
+        `when`(enrollmentRepo.findActiveEnrollment("crs_1", "usr_co")).thenReturn(
+            Enrollment(course = course, user = coTeacher, role = EnrollmentRole.TEACHER, status = EnrollmentStatus.ACTIVE)
+        )
+    }
+
+    private fun remove(caller: String) = service.removeEnrollment("enr_r", caller).block()
+
+    @Test
+    fun `a teacher's Remove turns a row of any state INACTIVE through the entity and deletes nothing`() {
+        recordSaves()
+        activeCoTeacher()
+        for (caller in listOf("usr_teacher", "usr_co")) {
+            for (status in listOf(EnrollmentStatus.PENDING, EnrollmentStatus.ACTIVE, EnrollmentStatus.REJECTED)) {
+                saves.clear()
+                val e = row(student, status)
+                remove(caller)
+                assertEquals(EnrollmentStatus.INACTIVE, e.status, "$caller on $status")
+                assertEquals(listOf(EnrollmentStatus.INACTIVE), saves, "$caller on $status")
+            }
+        }
+        verify(enrollmentRepo, never()).delete(anyValue())
+        verify(enrollmentRepo, never()).findById(anyValue())
+    }
+
+    @Test
+    fun `a teacher's Remove of a row already INACTIVE changes nothing`() {
+        recordSaves()
+        val e = row(student, EnrollmentStatus.INACTIVE)
+        remove("usr_teacher")
+        assertEquals(EnrollmentStatus.INACTIVE, e.status)
+        assertTrue(saves.isEmpty())
+        verify(enrollmentRepo, never()).delete(anyValue())
+    }
+
+    @Test
+    fun `a teacher removing their own row is treated as a teacher, the creator included`() {
+        recordSaves()
+        activeCoTeacher()
+        val own = row(coTeacher, EnrollmentStatus.ACTIVE, EnrollmentRole.TEACHER)
+        remove("usr_co")
+        assertEquals(EnrollmentStatus.INACTIVE, own.status)
+
+        // The creator's own PENDING or REJECTED row is a teacher's Remove too: INACTIVE, never deleted
+        // and never refused.
+        for (status in listOf(EnrollmentStatus.PENDING, EnrollmentStatus.REJECTED)) {
+            val creatorRow = row(teacher, status, EnrollmentRole.TEACHER)
+            remove("usr_teacher")
+            assertEquals(EnrollmentStatus.INACTIVE, creatorRow.status)
+        }
+        verify(enrollmentRepo, never()).delete(anyValue())
+    }
+
+    @Test
+    fun `a person withdrawing their own PENDING request deletes the row`() {
+        recordSaves()
+        val e = row(student, EnrollmentStatus.PENDING)
+        remove("usr_student")
+        verify(enrollmentRepo).delete(e)
+        assertTrue(saves.isEmpty())
+    }
+
+    @Test
+    fun `a person leaving while ACTIVE becomes INACTIVE`() {
+        recordSaves()
+        val e = row(student, EnrollmentStatus.ACTIVE)
+        remove("usr_student")
+        assertEquals(EnrollmentStatus.INACTIVE, e.status)
+        assertEquals(listOf(EnrollmentStatus.INACTIVE), saves)
+        verify(enrollmentRepo, never()).delete(anyValue())
+    }
+
+    @Test
+    fun `a person cannot erase their own REJECTED or INACTIVE row`() {
+        recordSaves()
+        for (status in listOf(EnrollmentStatus.REJECTED, EnrollmentStatus.INACTIVE)) {
+            val e = row(student, status)
+            val error = assertThrows(UnauthorizedException::class.java) { remove("usr_student") }
+            assertEquals("Ask your teacher to let you back into this course.", error.message)
+            assertEquals(status, e.status)
+        }
+        assertTrue(saves.isEmpty())
+        verify(enrollmentRepo, never()).delete(anyValue())
+    }
+
+    @Test
+    fun `anyone else is refused as before and nothing is written`() {
+        recordSaves()
+        // An ACTIVE LEARNER of the course is not a teacher.
+        `when`(enrollmentRepo.findActiveEnrollment("crs_1", "usr_other")).thenReturn(
+            Enrollment(course = course, user = stranger, role = EnrollmentRole.LEARNER, status = EnrollmentStatus.ACTIVE)
+        )
+        for (status in EnrollmentStatus.entries) {
+            val e = row(student, status)
+            val error = assertThrows(UnauthorizedException::class.java) { remove("usr_other") }
+            assertEquals("You can only remove your own enrollment or be a teacher", error.message)
+            assertEquals(status, e.status)
+        }
+        assertTrue(saves.isEmpty())
+        verify(enrollmentRepo, never()).delete(anyValue())
+    }
+
+    @Test
+    fun `an unknown enrollment is a not-found`() {
+        val error = assertThrows(ResourceNotFoundException::class.java) {
+            service.removeEnrollment("enr_none", "usr_teacher").block()
+        }
+        assertEquals("Enrollment not found with id: enr_none", error.message)
     }
 }

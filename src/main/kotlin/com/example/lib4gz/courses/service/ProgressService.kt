@@ -2,6 +2,7 @@ package com.example.lib4gz.courses.service
 
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.courses.model.entity.Enrollment
+import com.example.lib4gz.courses.model.entity.EnrollmentStatus
 import com.example.lib4gz.courses.model.payload.CourseProgress
 import com.example.lib4gz.courses.repo.EnrollmentRepo
 import com.example.lib4gz.courses.repo.LessonRepo
@@ -10,6 +11,7 @@ import com.example.lib4gz.exercise.repo.ExerciseRepo
 import com.example.lib4gz.exercise.repo.SubmissionRepo
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import reactor.core.publisher.Mono
 import reactor.core.scheduler.Schedulers
 
@@ -57,7 +59,8 @@ class ProgressServiceImpl(
     private val lessonRepo: LessonRepo,
     private val enrollmentRepo: EnrollmentRepo,
     private val exerciseRepo: ExerciseRepo,
-    private val submissionRepo: SubmissionRepo
+    private val submissionRepo: SubmissionRepo,
+    private val transactionTemplate: TransactionTemplate
 ) : ProgressService {
 
     companion object {
@@ -73,10 +76,14 @@ class ProgressServiceImpl(
             // No active enrollment (e.g. a browsing non-enrolled visitor on a
             // PUBLIC course): nothing to resume — a silent no-op, not an error,
             // because the client fires this on every lesson open.
-            val enrollment = enrollmentRepo.findActiveEnrollment(authView.courseId, userId)
-            if (enrollment != null) {
-                enrollment.recordVisit(lessonId)
-                enrollmentRepo.save(enrollment)
+            // Locked and written in one transaction: a full-row write from a copy read before a
+            // Remove committed would put the row back to ACTIVE.
+            transactionTemplate.execute {
+                val enrollment = enrollmentRepo.lockByCourseIdAndUserId(authView.courseId, userId)
+                if (enrollment?.status == EnrollmentStatus.ACTIVE) {
+                    enrollment.recordVisit(lessonId)
+                    enrollmentRepo.save(enrollment)
+                }
             }
         }.subscribeOn(Schedulers.boundedElastic()).then()
     }

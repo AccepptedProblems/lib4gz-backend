@@ -24,6 +24,8 @@ Owns: who may reach an endpoint, and how the caller's identity gets to a control
 - The live endpoint of Tangerine Fisher, `/v1/courses/*/games/tangerine-fisher/live`, is
   permitted: a browser cannot set a header on a WebSocket handshake, so the token arrives in
   the connection's first message (`fisher/CLAUDE.md`, Live).
+- The invite preview, `/v1/invites/*`, is permitted: one star, one path segment. Its siblings
+  `/v1/invites/*/standing` and `/v1/invites/*/accept` are not permitted and need a token.
 - The live handshake allows exactly the origins of the cors list, read through
   `AppSecurityConfigLoader`. Allowing every origin there is safe only while no credential
   travels in a cookie: put a sign-in cookie in place and the cors list must be narrowed first.

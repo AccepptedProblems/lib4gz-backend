@@ -122,7 +122,7 @@ class FreshnessEntityListener :
     internal fun toPendingBump(entity: Any?, deleted: Boolean = false): PendingBump? = when (entity) {
         is Course -> PendingBump(CourseRef(entity.id), if (deleted) SUBTREE else SYLLABUS_ONLY)
         is Module -> idOf(entity.course)?.let { PendingBump(CourseRef(it), if (deleted) SUBTREE else SYLLABUS_ONLY) }
-        // Course ref captured now: enrollments are hard-deleted, so the row is gone
+        // Course ref captured now: an enrollment can be hard-deleted, so the row may be gone
         // by resolution time.
         is Enrollment -> idOf(entity.course)?.let { PendingBump(CourseRef(it), SYLLABUS_ONLY) }
         is Lesson -> idOf(entity.module)?.let {

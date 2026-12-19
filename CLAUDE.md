@@ -43,8 +43,9 @@ Generated from the controllers; there is no hand-written API document. With
 - `scripts/check-docs.sh` fails when a `CLAUDE.md` names a file that no longer exists, and
   lists folders whose code changed without their doc.
 - Tests cover `auth`, `common`, `race`, `fisher` and freshness. Besides freshness, `courses` has
-  tests only for the enrollment page and its routing, the course read's pending count, and the
-  photo marks of its deletes (the page's SQL only in the migration check). `exercise` has tests
+  tests only for the enrollment page, enrollment Remove, the course read's pending count, the
+  invite link and their routing, and the photo marks of its deletes (the page's SQL and the
+  invite link's writes only in the migration check). `exercise` has tests
   for saving answers, Open answer and its photos (the locks and the photo SQL only in the
   migration check), none for status transitions, and the lesson review read only for its photos (migration
   check). Any other change

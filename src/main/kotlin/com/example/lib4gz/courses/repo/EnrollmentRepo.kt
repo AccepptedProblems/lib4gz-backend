@@ -2,7 +2,9 @@ package com.example.lib4gz.courses.repo
 
 import com.example.lib4gz.courses.model.entity.Enrollment
 import com.example.lib4gz.courses.model.entity.EnrollmentStatus
+import jakarta.persistence.LockModeType
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Query
 import org.springframework.stereotype.Repository
 
@@ -12,6 +14,19 @@ interface EnrollmentRepo : JpaRepository<Enrollment, String>, EnrollmentPageRepo
     fun findByUser_Id(userId: String): List<Enrollment>
 
     fun findByCourse_IdAndUser_Id(courseId: String, userId: String): Enrollment?
+
+    /**
+     * The person's enrollment, locked until the transaction ends and read as it is after any write
+     * this waited on. Locks nothing when there is no row.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT e FROM Enrollment e WHERE e.course.id = :courseId AND e.user.id = :userId")
+    fun lockByCourseIdAndUserId(courseId: String, userId: String): Enrollment?
+
+    /** The enrollment with this id, locked as [lockByCourseIdAndUserId] locks it. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT e FROM Enrollment e WHERE e.id = :id")
+    fun lockById(id: String): Enrollment?
 
     fun existsByCourse_IdAndUser_Id(courseId: String, userId: String): Boolean
 
