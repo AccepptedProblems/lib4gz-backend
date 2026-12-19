@@ -14,8 +14,10 @@ import com.example.lib4gz.courses.repo.CourseRepo
 import com.example.lib4gz.courses.repo.EnrollmentRepo
 import com.example.lib4gz.courses.repo.LessonRepo
 import com.example.lib4gz.courses.repo.ModuleRepo
+import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import com.example.lib4gz.exercise.repo.ExerciseRepo
 import com.example.lib4gz.exercise.repo.QuestionRepo
+import com.example.lib4gz.exercise.repo.SubmissionAttachmentRepo
 import com.example.lib4gz.fisher.repo.FisherQuestionRepo
 import com.example.lib4gz.fisher.repo.FisherQuizRepo
 import com.example.lib4gz.fisher.service.FisherGameEnding
@@ -51,7 +53,9 @@ class CourseServiceImplTest {
         fisherGameEnding = mock(FisherGameEnding::class.java),
         enrollmentMapper = EnrollmentMapper(),
         progressService = mock(ProgressService::class.java),
-        transactionTemplate = passThroughTransactionTemplate()
+        transactionTemplate = passThroughTransactionTemplate(),
+        attachmentRepo = mock(SubmissionAttachmentRepo::class.java),
+        attachmentSweepJob = mock(AttachmentSweepJob::class.java)
     )
 
     private val creator = User(id = "usr_creator", email = "c@x.com", username = "creator", name = "Creator")

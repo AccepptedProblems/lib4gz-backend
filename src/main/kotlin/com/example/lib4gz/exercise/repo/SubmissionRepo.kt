@@ -2,7 +2,9 @@ package com.example.lib4gz.exercise.repo
 
 import com.example.lib4gz.exercise.model.entity.Submission
 import com.example.lib4gz.exercise.model.entity.SubmissionStatus
+import jakarta.persistence.LockModeType
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Query
 import org.springframework.stereotype.Repository
 
@@ -16,6 +18,16 @@ interface SubmissionRepo : JpaRepository<Submission, String> {
     fun findByExercise_IdAndUser_Id(exerciseId: String, userId: String): Submission?
 
     fun existsByExercise_IdAndUser_Id(exerciseId: String, userId: String): Boolean
+
+    /**
+     * The caller's submission with its row write-locked until the transaction ends (`FOR NO KEY UPDATE`
+     * on Postgres). Photo uploads and removes take it right after the exercise's shared lock, so two of
+     * them on one submission run one after the other. Call it before anything loads this submission in the same transaction: a row
+     * already loaded is returned as it was, not re-read.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM Submission s WHERE s.exercise.id = :exerciseId AND s.user.id = :userId")
+    fun findForUpdate(exerciseId: String, userId: String): Submission?
 
     fun findByExercise_IdAndStatus(exerciseId: String, status: SubmissionStatus): List<Submission>
 

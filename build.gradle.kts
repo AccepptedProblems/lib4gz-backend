@@ -55,6 +55,16 @@ dependencies {
 	// TypeID: UUIDv7 generation for type-prefixed IDs
 	implementation("com.github.f4b6a3:uuid-creator:6.0.0")
 
+	// Photo storage (common/storage/): Cloudflare R2 through its S3 API. Only the URLConnection HTTP
+	// client: R2ObjectStorage names it, and the SDK refuses to choose when it finds several.
+	implementation(platform("software.amazon.awssdk:bom:2.61.3"))
+	implementation("software.amazon.awssdk:s3") {
+		exclude(group = "software.amazon.awssdk", module = "apache-client")
+		exclude(group = "software.amazon.awssdk", module = "apache5-client")
+		exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
+	}
+	implementation("software.amazon.awssdk:url-connection-client")
+
 	// https://mvnrepository.com/artifact/org.projectlombok/lombok
 	implementation("org.projectlombok:lombok:1.18.42")
 

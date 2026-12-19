@@ -2,6 +2,7 @@ package com.example.lib4gz
 
 import com.example.lib4gz.auth.job.RefreshTokenCleanupJob
 import com.example.lib4gz.auth.job.RegistrationCleanupJob
+import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -34,6 +35,9 @@ class RowLevelSecurityDatabaseTest {
 
     @MockitoBean
     private lateinit var registrationCleanupJob: RegistrationCleanupJob
+
+    @MockitoBean
+    private lateinit var attachmentSweepJob: AttachmentSweepJob
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob

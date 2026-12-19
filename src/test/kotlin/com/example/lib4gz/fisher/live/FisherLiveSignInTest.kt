@@ -5,6 +5,7 @@ import com.example.lib4gz.auth.job.RegistrationCleanupJob
 import com.example.lib4gz.common.config.security.loader.AppSecurityConfigLoader
 import com.example.lib4gz.common.config.security.loader.SecurityConfigProperties
 import com.example.lib4gz.courses.service.EnrollmentService
+import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import io.jsonwebtoken.Jwts
 import io.jsonwebtoken.io.Decoders
 import io.jsonwebtoken.security.Keys
@@ -551,6 +552,9 @@ class FisherLiveSignInTest {
         // The real jobs sweep at startup: they would open a connection and delete expired rows in that database.
         @MockitoBean
         lateinit var registrationCleanupJob: RegistrationCleanupJob
+
+        @MockitoBean
+        lateinit var attachmentSweepJob: AttachmentSweepJob
 
         @MockitoBean
         lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob

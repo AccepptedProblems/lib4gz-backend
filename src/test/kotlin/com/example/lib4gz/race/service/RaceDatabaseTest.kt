@@ -9,6 +9,7 @@ import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.courses.repo.CourseRepo
 import com.example.lib4gz.courses.repo.ModuleRepo
 import com.example.lib4gz.courses.service.EnrollmentService
+import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import com.example.lib4gz.race.model.entity.Race
 import com.example.lib4gz.race.model.mapper.RaceMapper
 import com.example.lib4gz.race.model.payload.AddGameQuestionsRequest
@@ -69,6 +70,9 @@ class RaceDatabaseTest {
 
     @MockitoBean
     private lateinit var registrationCleanupJob: RegistrationCleanupJob
+
+    @MockitoBean
+    private lateinit var attachmentSweepJob: AttachmentSweepJob
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob

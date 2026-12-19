@@ -5,6 +5,7 @@ import com.example.lib4gz.common.exception.BusinessException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
 import com.example.lib4gz.common.exception.ValidationException
+import com.example.lib4gz.common.media.RefusedUpload
 import com.fasterxml.jackson.databind.exc.InvalidFormatException
 import com.fasterxml.jackson.databind.exc.MismatchedInputException
 import jakarta.servlet.http.HttpServletRequest
@@ -20,6 +21,9 @@ import org.springframework.web.HttpRequestMethodNotSupportedException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.bind.support.WebExchangeBindException
+import org.springframework.web.multipart.MaxUploadSizeExceededException
+import org.springframework.web.multipart.MultipartException
+import org.springframework.web.multipart.support.MissingServletRequestPartException
 import org.springframework.web.reactive.function.client.WebClientException
 import org.springframework.web.reactive.function.client.WebClientRequestException
 import org.springframework.web.reactive.function.client.WebClientResponseException
@@ -285,6 +289,31 @@ class GlobalExceptionHandler {
         val resp: ErrorResp = buildErrorResp(request, HttpStatus.METHOD_NOT_ALLOWED)
         resp.addError(GenericError(METHOD_NOT_ALLOWED))
         return ResponseEntity(resp, HttpStatus.METHOD_NOT_ALLOWED)
+    }
+
+    /**
+     * An upload over `spring.servlet.multipart.max-file-size`, refused while the form is read, before any
+     * controller. The closest handler wins, so this one, not the `MultipartException` one below, takes it.
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException::class)
+    fun handleMaxUploadSizeExceededException(
+        ex: MaxUploadSizeExceededException, request: HttpServletRequest
+    ): ResponseEntity<ErrorResp> {
+        logger.warn("Upload too large on {} {}", request.method, request.servletPath)
+        return badUpload(request, RefusedUpload.Reason.TOO_LARGE.sentence)
+    }
+
+    /** An upload with no `file` part, or a request that is not a form at all. */
+    @ExceptionHandler(MissingServletRequestPartException::class, MultipartException::class)
+    fun handleBadUploadForm(ex: Exception, request: HttpServletRequest): ResponseEntity<ErrorResp> {
+        logger.warn("Unusable upload form on {} {}: {}", request.method, request.servletPath, ex.javaClass.simpleName)
+        return badUpload(request, RefusedUpload.Reason.NAME.sentence)
+    }
+
+    private fun badUpload(request: HttpServletRequest, sentence: String): ResponseEntity<ErrorResp> {
+        val resp: ErrorResp = buildErrorResp(request, HttpStatus.BAD_REQUEST)
+        resp.addError(GenericError(sentence))
+        return ResponseEntity(resp, HttpStatus.BAD_REQUEST)
     }
 
     /**

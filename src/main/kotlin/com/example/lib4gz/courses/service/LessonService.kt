@@ -14,8 +14,10 @@ import com.example.lib4gz.courses.model.payload.UpdateLessonRequest
 import com.example.lib4gz.courses.repo.LessonRepo
 import com.example.lib4gz.courses.repo.ModuleRepo
 import com.example.lib4gz.courses.repo.SummaryRepo
+import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import com.example.lib4gz.exercise.repo.ExerciseRepo
 import com.example.lib4gz.exercise.repo.QuestionRepo
+import com.example.lib4gz.exercise.repo.SubmissionAttachmentRepo
 import com.example.lib4gz.exercise.repo.SubmissionRepo
 import com.example.lib4gz.exercise.service.ExerciseService
 import org.springframework.context.annotation.Lazy
@@ -66,7 +68,9 @@ class LessonServiceImpl(
     private val lessonMapper: LessonMapper,
     private val moduleMapper: ModuleMapper,
     private val summaryMapper: SummaryMapper,
-    private val transactionTemplate: TransactionTemplate
+    private val transactionTemplate: TransactionTemplate,
+    private val attachmentRepo: SubmissionAttachmentRepo,
+    private val attachmentSweepJob: AttachmentSweepJob
 ) : LessonService {
 
     override fun createLesson(moduleId: String, userId: String, request: CreateLessonRequest): Mono<LessonResponse> {
@@ -183,8 +187,12 @@ class LessonServiceImpl(
                 // removed by the lesson's JPA cascade.
                 questionRepo.hideByLessonId(lessonId)
                 exerciseRepo.hideByLessonId(lessonId)
+                // Photos after the exercises are hidden, never before: see SubmissionAttachmentRepo.
+                attachmentRepo.markDeletingByLessonId(lessonId)
                 lessonRepo.delete(lesson)
             }
+            // After the commit only; it never throws.
+            attachmentSweepJob.passAfterDelete()
         }.subscribeOn(Schedulers.boundedElastic()).then()
     }
 

@@ -1,11 +1,14 @@
 package com.example.lib4gz.exercise.service
 
+import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
 import com.example.lib4gz.common.utils.ExpandTokens
 import com.example.lib4gz.courses.repo.LessonRepo
 import com.example.lib4gz.courses.service.EnrollmentService
+import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import com.example.lib4gz.exercise.model.entity.Exercise
+import com.example.lib4gz.exercise.model.entity.ExerciseType
 import com.example.lib4gz.exercise.model.entity.Question
 import com.example.lib4gz.exercise.model.entity.StudentAnswer
 import com.example.lib4gz.exercise.model.entity.Submission
@@ -20,6 +23,7 @@ import com.example.lib4gz.exercise.model.payload.UpdateExerciseRequest
 import com.example.lib4gz.exercise.repo.ExerciseRepo
 import com.example.lib4gz.exercise.repo.QuestionRepo
 import com.example.lib4gz.exercise.repo.StudentAnswerRepo
+import com.example.lib4gz.exercise.repo.SubmissionAttachmentRepo
 import com.example.lib4gz.exercise.repo.SubmissionRepo
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -65,7 +69,10 @@ class ExerciseServiceImpl(
     private val exerciseMapper: ExerciseMapper,
     private val questionMapper: QuestionMapper,
     private val submissionMapper: SubmissionMapper,
-    private val transactionTemplate: TransactionTemplate
+    private val transactionTemplate: TransactionTemplate,
+    private val attachmentReader: AttachmentReader,
+    private val attachmentRepo: SubmissionAttachmentRepo,
+    private val attachmentSweepJob: AttachmentSweepJob
 ) : ExerciseService {
 
     override fun createExercise(lessonId: String, userId: String, request: CreateExerciseRequest): Mono<ExerciseResponse> {
@@ -89,6 +96,16 @@ class ExerciseServiceImpl(
                 settings = request.settings,
                 orderIndex = orderIndex
             )
+
+            if (request.type == ExerciseType.OPEN_ANSWER) {
+                // The one built-in question is saved with the exercise; request.questions is ignored.
+                val savedExercise = transactionTemplate.execute {
+                    val saved = exerciseRepo.save(exercise)
+                    questionRepo.save(Question(exerciseId = saved.id, content = saved.title, orderIndex = 0))
+                    saved
+                }!!
+                return@fromCallable exerciseMapper.toResponse(savedExercise, 1)
+            }
 
             val savedExercise = exerciseRepo.save(exercise)
 
@@ -163,14 +180,31 @@ class ExerciseServiceImpl(
                 throw UnauthorizedException("Only teachers can update exercises")
             }
 
-            request.title?.let { exercise.title = it }
-            request.type?.let { exercise.type = it }
-            request.settings?.let { exercise.settings = it }
-            request.orderIndex?.let { exercise.orderIndex = it }
+            if (request.type != null && request.type != exercise.type &&
+                (request.type == ExerciseType.OPEN_ANSWER || exercise.type == ExerciseType.OPEN_ANSWER)
+            ) {
+                throw BadRequestException("An open answer exercise cannot change type. Delete it and create a new one.")
+            }
 
-            val savedExercise = exerciseRepo.save(exercise)
-            val questionCount = questionRepo.countByExerciseId(exerciseId).toInt()
-            exerciseMapper.toResponse(savedExercise, questionCount)
+            transactionTemplate.execute {
+                request.title?.let { exercise.title = it }
+                request.type?.let { exercise.type = it }
+                request.settings?.let { exercise.settings = it }
+                request.orderIndex?.let { exercise.orderIndex = it }
+
+                val saved = exerciseRepo.save(exercise)
+                if (request.title != null && saved.type == ExerciseType.OPEN_ANSWER) {
+                    // The built-in question's text is the exercise's title.
+                    questionRepo.findByExerciseIdOrderByOrderIndexAsc(exerciseId).firstOrNull()?.let {
+                        it.content = saved.title
+                        questionRepo.save(it)
+                    }
+                }
+                saved
+            }!!.let { savedExercise ->
+                val questionCount = questionRepo.countByExerciseId(exerciseId).toInt()
+                exerciseMapper.toResponse(savedExercise, questionCount)
+            }
         }.subscribeOn(Schedulers.boundedElastic())
     }
 
@@ -191,7 +225,13 @@ class ExerciseServiceImpl(
                 // reached only through the exercise.
                 questionRepo.hideByExerciseId(exerciseId)
                 exerciseRepo.delete(exercise)
+                // The hide reaches the database before the photos are marked, never after: an upload
+                // waits on the hidden row, so none can turn a photo READY once this has run.
+                exerciseRepo.flush()
+                attachmentRepo.markDeletingByExerciseId(exerciseId)
             }
+            // After the commit only; it never throws.
+            attachmentSweepJob.passAfterDelete()
         }.subscribeOn(Schedulers.boundedElastic()).then()
     }
 
@@ -272,17 +312,18 @@ class ExerciseServiceImpl(
     }
 
     /**
-     * Build a [SubmissionResponse] for one submission. Two queries: one for answers,
-     * one for the answers' questions. Used by single-resource paths.
+     * Build a [SubmissionResponse] for one submission. Three queries: one for answers,
+     * one for the answers' questions, one for its photos. Used by single-resource paths.
      */
     private fun buildSubmissionResponse(submission: Submission): SubmissionResponse {
         val answers = studentAnswerRepo.findBySubmissionIdOrderedByQuestion(submission.id)
         val questions = questionsByIdFor(answers)
-        return submissionMapper.toResponse(submission, answers, questions)
+        return submissionMapper.toResponse(submission, answers, questions, attachmentReader.forSubmission(submission.id))
     }
 
     /**
-     * Build [SubmissionResponse]s for a batch of submissions in two batched queries.
+     * Build [SubmissionResponse]s for a batch of submissions in three batched queries: answers,
+     * their questions, photos. None of them runs once per submission.
      */
     private fun buildSubmissionResponses(submissions: List<Submission>): List<SubmissionResponse> {
         if (submissions.isEmpty()) return emptyList()
@@ -291,8 +332,11 @@ class ExerciseServiceImpl(
         val answersBySubmission: Map<String, List<StudentAnswer>> =
             allAnswers.groupBy { it.submission.id }
         val questions = questionsByIdFor(allAnswers)
+        val attachmentsBySubmission = attachmentReader.forSubmissions(submissionIds)
         return submissions.map { sub ->
-            submissionMapper.toResponse(sub, answersBySubmission[sub.id] ?: emptyList(), questions)
+            submissionMapper.toResponse(
+                sub, answersBySubmission[sub.id] ?: emptyList(), questions, attachmentsBySubmission[sub.id].orEmpty()
+            )
         }
     }
 

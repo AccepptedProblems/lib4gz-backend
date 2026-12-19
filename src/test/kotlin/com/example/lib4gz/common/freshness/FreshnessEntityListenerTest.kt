@@ -14,10 +14,12 @@ import com.example.lib4gz.courses.model.entity.Lesson
 import com.example.lib4gz.courses.model.entity.Module
 import com.example.lib4gz.courses.model.entity.Summary
 import com.example.lib4gz.exercise.model.entity.Exercise
+import com.example.lib4gz.exercise.model.entity.AttachmentStatus
 import com.example.lib4gz.exercise.model.entity.ExerciseType
 import com.example.lib4gz.exercise.model.entity.Question
 import com.example.lib4gz.exercise.model.entity.StudentAnswer
 import com.example.lib4gz.exercise.model.entity.Submission
+import com.example.lib4gz.exercise.model.entity.SubmissionAttachment
 import com.example.lib4gz.exercise.model.entity.SubmissionStatus
 import org.hibernate.action.spi.BeforeTransactionCompletionProcess
 import org.hibernate.engine.spi.ActionQueue
@@ -132,6 +134,20 @@ class FreshnessEntityListenerTest {
         val bump = listener.toPendingBump(answer)!!
         assertEquals(FreshnessEntityListener.SubmissionRef("sub_1"), bump.ref)
         assertEquals(setOf(SUBMISSION), bump.types)
+    }
+
+    @Test
+    fun `an attachment bumps SUBMISSION through its submission ref, whatever its status`() {
+        val submission = Submission(id = "sub_1", exercise = exercise, user = user)
+        for (status in AttachmentStatus.entries) {
+            val attachment = SubmissionAttachment(
+                submission = submission, status = status, objectKey = "submissions/sub_1/att_1.jpg",
+                contentType = "image/jpeg", sizeBytes = 1
+            )
+            val bump = listener.toPendingBump(attachment)!!
+            assertEquals(FreshnessEntityListener.SubmissionRef("sub_1"), bump.ref)
+            assertEquals(setOf(SUBMISSION), bump.types)
+        }
     }
 
     @Test

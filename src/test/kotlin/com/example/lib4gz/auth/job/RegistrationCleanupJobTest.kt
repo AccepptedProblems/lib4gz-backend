@@ -9,6 +9,7 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import java.time.Instant
 
+/** A unit test, so no mock of this job, `RefreshTokenCleanupJob` or `AttachmentSweepJob` is needed here. */
 class RegistrationCleanupJobTest {
 
     private val otpRepo = mock(EmailOtpRepo::class.java)

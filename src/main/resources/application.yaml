@@ -15,6 +15,12 @@ spring:
   config:
     import: optional:file:.env[.properties]
 
+  # Photo uploads (exercise/service/AttachmentService.kt). 3MB is AttachmentLimits.MAX_BYTES: change both.
+  servlet:
+    multipart:
+      max-file-size: 3MB
+      max-request-size: 4MB
+
   datasource:
     url: jdbc:postgresql://db.${SUPABASE_PROJECT_REF}.supabase.co:5432/postgres?sslmode=require
     username: postgres
@@ -78,6 +84,15 @@ application:
     timeout-ms: 10000                  # connect and response timeout for every provider
     brevo:
       api-key: ${BREVO_API_KEY:}
+  # Where uploaded photos live (common/storage/). Unset or blank means off: photo calls answer 503.
+  storage:
+    provider: ${STORAGE_PROVIDER:none}   # none | r2. r2 needs the two values read from the environment below, or the boot fails.
+    timeout-ms: 10000                    # longest one storage call may take, retries included
+    r2:
+      account-id: f3284475c123bb5951c386445bb7f207   # the account id is not a secret
+      bucket: lib4gz                       # the bucket's name is not a secret
+      access-key-id: ${R2_ACCESS_KEY_ID:}
+      secret-access-key: ${R2_SECRET_ACCESS_KEY:}
   registration:
     pending-ttl-ms: 900000      # 15 min
   otp:

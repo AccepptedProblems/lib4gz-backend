@@ -9,6 +9,7 @@ import com.example.lib4gz.courses.repo.CourseRepo
 import com.example.lib4gz.courses.service.CourseService
 import com.example.lib4gz.courses.service.EnrollmentService
 import com.example.lib4gz.auth.repo.UserRepo
+import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import com.example.lib4gz.fisher.engine.Game
 import com.example.lib4gz.fisher.engine.GameState as EngineState
 import com.example.lib4gz.fisher.engine.GameStep
@@ -82,6 +83,9 @@ class FisherDatabaseTest {
 
     @MockitoBean
     private lateinit var registrationCleanupJob: RegistrationCleanupJob
+
+    @MockitoBean
+    private lateinit var attachmentSweepJob: AttachmentSweepJob
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob

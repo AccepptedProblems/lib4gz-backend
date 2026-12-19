@@ -43,9 +43,15 @@ Generated from the controllers; there is no hand-written API document. With
 - `scripts/check-docs.sh` fails when a `CLAUDE.md` names a file that no longer exists, and
   lists folders whose code changed without their doc.
 - Tests cover `auth`, `common`, `race`, `fisher` and freshness. Besides freshness, `courses` has
-  tests only for the enrollment page, the course read's pending count and their routing (the page's
-  SQL only in the migration check), and `exercise` has almost none, so any other change there is
-  not verified by `./gradlew test`; say so instead of reporting it checked.
+  tests only for the enrollment page and its routing, the course read's pending count, and the
+  photo marks of its deletes (the page's SQL only in the migration check). `exercise` has tests
+  for saving answers, Open answer and its photos (the locks and the photo SQL only in the
+  migration check), none for status transitions, and the lesson review read only for its photos (migration
+  check). Any other change
+  is not verified by `./gradlew test`; say so instead of reporting it checked.
+- No test sets `STORAGE_PROVIDER` or `application.storage.provider` to `r2` in a context that
+  loads `application.yaml`: it imports `.env`, which holds the real R2 values. `common/storage/`
+  tests build `R2ObjectStorage` with dummy values and only sign.
 
 ## Map
 
@@ -57,12 +63,14 @@ own `CLAUDE.md`, which loads when you open a file there. Read it before changing
 | --- | --- |
 | `auth/` | Accounts, sign-in, sign-up, own profile |
 | `courses/` | Courses, enrollment, modules, lessons, summaries, syllabus, progress |
-| `exercise/` | Exercises, questions, submissions, teacher review read |
+| `exercise/` | Exercises, questions, submissions, teacher review read, Open answer photos and the sweep that deletes them |
 | `race/` | Lightning Kart and the course's game questions: the bank every game draws from, dealt and checked races, results, leaderboard, gold, the racer's look per course, Lucky Draw and the items a person owns |
 | `fisher/` | Tangerine Fisher, the live quiz game: a course's quizzes and their questions over REST; rooms opened, closed and read over REST, the saved rankings, and the saves a live server makes; the live server's connections and rooms (`fisher/live/`) |
 | `common/` | Ids, expand tokens, exceptions and the error body |
 | `common/notification/` | Telling people things; mail providers |
 | `common/freshness/` | Cache tokens bumped from entity writes |
+| `common/storage/` | Where uploaded files live: the `ObjectStorage` seam, Cloudflare R2 |
+| `common/media/` | Proving an upload is a clean photo; the new JPEG written from its pixels |
 | `common/config/security/` | `security.json`, the token filter, `X-User-Id` |
 | `src/main/resources/db/migration/` | Flyway migrations and how to check one |
 | `deploy/` | Cloud Run deploy, secrets, local run with real secrets |

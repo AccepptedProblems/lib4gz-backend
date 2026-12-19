@@ -43,17 +43,30 @@ secrets. Run nothing here unless the owner asks for a deploy.
   nothing, run `deploy.sh`, then `deploy-live.sh` (it copies `libforgzbe`'s image). Between
   the two runs an Open room succeeds and its room cannot be reached.
 - Secrets come from Google Secret Manager at runtime: `SUPABASE_PROJECT_REF`,
-  `SUPABASE_DB_PASSWORD`, `JWT_SECRET_KEY`, `BREVO_API_KEY`, `GOOGLE_CLIENT_ID`.
+  `SUPABASE_DB_PASSWORD`, `JWT_SECRET_KEY`, `BREVO_API_KEY`, `GOOGLE_CLIENT_ID`, and the two
+  photo storage secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`. The R2 bucket's name and
+  account id are plain values in `application.yaml`, not secrets.
+- `STORAGE_PROVIDER=r2` is the one plain environment variable `deploy.sh` adds for photo
+  storage. `deploy-live.sh` sets neither it nor the two secrets: the live service serves no
+  upload and starts without them. `deploy.sh` fails, and the old revision keeps
+  serving, when any secret it names is missing, has no version, or cannot be read by the Cloud
+  Run service account (the project number's `-compute@developer.gserviceaccount.com`, as
+  `setup-secrets.sh` builds it). Before the first run with the two storage secrets, create
+  them, add a version to each, and grant that account `roles/secretmanager.secretAccessor` on
+  each, as the loop in `setup-secrets.sh` does.
 - `MAIL_PROVIDER`, `MAIL_FROM_NAME` and `MAIL_FROM_ADDRESS` are plain environment
   variables set by `deploy.sh` and `deploy-live.sh`, with defaults `brevo`, `Lib4GZ`,
   `no-reply@library4gz.com`.
 - `setup-secrets.sh` only adds versions. A secret that does not exist yet must be created
   first: `gcloud secrets create <NAME> --replication-policy=automatic --project=library4gz`.
-- `run-local.sh [gradle task]` pulls the five secrets and runs `bootRun`. It needs
+- `run-local.sh [gradle task]` pulls the seven secrets and runs `bootRun`. It needs
   `gcloud auth login` with access to the project. It does not pull `MAIL_PROVIDER`, so a
-  local run prints one-time codes to the console unless the shell or a `.env` file sets it.
+  local run prints one-time codes to the console unless the shell or a `.env` file sets it. It
+  does not pull `STORAGE_PROVIDER` either, so a local run keeps photo storage off (photo calls
+  answer 503) unless the shell or a `.env` file sets `r2`.
 - A new secret must be added in four places: `setup-secrets.sh`, `--set-secrets` in
-  `deploy.sh` and in `deploy-live.sh`, and the list in `run-local.sh`. Also add it to
+  `deploy.sh` and in `deploy-live.sh`, and the list in `run-local.sh`. The two storage
+  secrets are the exception: `deploy-live.sh` leaves them out. Also add it to
   `../.env.example`.
 - Neither script sets `API_DOCS_ENABLED`, so production does not serve the API
   document. Keep it that way.

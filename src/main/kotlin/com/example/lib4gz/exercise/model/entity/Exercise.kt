@@ -57,7 +57,8 @@ enum class ExerciseType {
     CODE,
     FILE_UPLOAD,
     MULTIPLE_CHOICE,
-    PROJECT_LINK
+    PROJECT_LINK,
+    OPEN_ANSWER
 }
 
 @Entity

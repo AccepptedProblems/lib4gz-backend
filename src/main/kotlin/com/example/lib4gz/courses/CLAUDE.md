@@ -40,6 +40,11 @@ Entry points: `service/EnrollmentService.kt` (who may do what), `service/Syllabu
   unfinished Tangerine Fisher game (`FisherGameEnding.endCourse`), then hides the quizzes'
   questions, before the game questions: the lock order `fisher/` keeps. A new child table needs the `deleted_at` column, the `@Where` filter
   and a `hide*` line in each ancestor's delete.
+- The lesson, module and course deletes mark the READY photos under their exercises DELETING
+  right after the exercises' hide, with the `markDeletingBy*` updates of
+  `exercise/repo/SubmissionAttachmentRepo.kt`, in the same transaction, and run one
+  `AttachmentSweepJob.passAfterDelete` after the commit. A mark placed before the hide lets a
+  racing upload leave a READY photo under a hidden exercise.
 - No uniqueness rule on `order_index`. Lists order by position, then `createdAt`. A reorder
   takes every visible id of the parent, rejects any other list with a 400, and rewrites the
   positions as entity writes so freshness sees them.
@@ -73,6 +78,7 @@ Entry points: `service/EnrollmentService.kt` (who may do what), `service/Syllabu
 ## Verify
 
 `./gradlew test --tests "com.example.lib4gz.courses.*"`. It covers freshness, the enrollment
-page and its routing, and the course read's `pendingCount`. `service/EnrollmentDatabaseTest`
+page and its routing, the course read's `pendingCount` and the photo marks of the three deletes
+(`service/DeletePhotosTest`). `service/EnrollmentDatabaseTest`
 runs only in the migration check of `src/main/resources/db/migration/CLAUDE.md`. Other
 enrollment, course, lesson and progress logic has no test.

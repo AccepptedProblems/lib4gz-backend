@@ -18,7 +18,9 @@ cheap question before reusing what it has cached. The read endpoint is in
   Postgres transaction and the commit rolls the write back with no error.
 - Bumps are resolved with plain SQL on the transaction's own connection, on purpose: it
   must see soft-deleted rows, so that a deletion also invalidates the cache.
-- DRAFT submissions and their answers bump nothing.
+- DRAFT submissions, their answers and their photos bump nothing. A `SubmissionAttachment`
+  write bumps SUBMISSION through a `SubmissionRef`, as a `StudentAnswer` does; the DRAFT rule
+  lives in the SQL that resolves the ref.
 - A course, module, lesson or exercise delete hides its children with bulk updates, which
   fire no event. The parent's own delete event carries the bumps for its descendants:
   `toPendingBump(entity, deleted = true)`. A new child level needs its types added there.
@@ -31,7 +33,8 @@ cheap question before reusing what it has cached. The read endpoint is in
 - It hooks Hibernate's own before-commit phase, not a Spring transaction synchronization.
   The class comment explains why the Spring one never fires here.
 - A write that bypasses Hibernate entities (a native or bulk JPQL update) fires no event and
-  bumps nothing.
+  bumps nothing. That holds for the bulk moves and deletes of attachments. Making an attachment
+  READY must stay an entity save, or the teacher's cache misses the new photo.
 
 ## Verify
 

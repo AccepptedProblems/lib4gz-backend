@@ -1,7 +1,7 @@
 # common
 
-Owns: what every feature module uses. `notification/`, `freshness/` and `config/security/`
-have their own `CLAUDE.md`.
+Owns: what every feature module uses. `notification/`, `freshness/`, `storage/`, `media/` and
+`config/security/` have their own `CLAUDE.md`.
 
 ## Rules
 
@@ -18,6 +18,8 @@ have their own `CLAUDE.md`.
   | A request body that cannot be read (empty, missing a required field, wrong type, out of range) | 400 with one fixed sentence |
   | No route at the path | 404 with one fixed sentence |
   | A method the path does not take | 405 with one fixed sentence |
+  | An upload over the multipart size limit | 400 with the `TOO_LARGE` sentence of `RefusedUpload` |
+  | An upload with no `file` part, or a request that is not a form | 400 with the `NAME` sentence of `RefusedUpload` |
   | anything else | 500 with one fixed sentence |
 
 - The message of those exceptions is sent to the browser and shown to the person. Word it
@@ -25,9 +27,9 @@ have their own `CLAUDE.md`.
 - An unhandled exception never reaches the wire. It is logged under the request id.
 - The frontend reads the text from `errors[0].reason`, or `errors[0].message` for an
   input-format error. Keep that shape.
-- A context test (`@SpringBootTest`) must mock `RegistrationCleanupJob` and
-  `RefreshTokenCleanupJob` with `@MockitoBean`. The real jobs sweep at startup and would
-  delete rows in whatever database `.env` names. A context with
+- A context test (`@SpringBootTest`) must mock `RegistrationCleanupJob`,
+  `RefreshTokenCleanupJob` and `AttachmentSweepJob` with `@MockitoBean`. The real jobs sweep at
+  startup and would delete rows in whatever database `.env` names. A context with
   `application.fisher.live.enabled` true runs no scheduled job and needs no such mock.
 - A new entity id is `IdGenerator.generate("<prefix>")` as the default of the `id` field,
   with one prefix per entity. Freshness resolution relies on ids being unique across

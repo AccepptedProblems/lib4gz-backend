@@ -11,6 +11,7 @@ import com.example.lib4gz.exercise.model.entity.Exercise
 import com.example.lib4gz.exercise.model.entity.Question
 import com.example.lib4gz.exercise.model.entity.StudentAnswer
 import com.example.lib4gz.exercise.model.entity.Submission
+import com.example.lib4gz.exercise.model.entity.SubmissionAttachment
 import com.example.lib4gz.exercise.model.entity.SubmissionStatus
 import org.hibernate.action.spi.AfterTransactionCompletionProcess
 import org.hibernate.action.spi.BeforeTransactionCompletionProcess
@@ -110,8 +111,9 @@ class FreshnessEntityListener :
      *
      * DRAFT rule: a student's 2-second autosave writes DRAFT submissions/answers and
      * must not thrash the teacher's submissions cache. Submission status is checked
-     * directly on the entity; StudentAnswer defers the check to resolution SQL because
-     * reading its submission proxy at event time could trigger a load mid-flush.
+     * directly on the entity; StudentAnswer and SubmissionAttachment defer the check to
+     * resolution SQL because reading their submission proxy at event time could trigger a
+     * load mid-flush.
      *
      * Delete rule: a course, module, lesson or exercise delete hides its children with bulk
      * updates, which fire no events. So the parent's own delete declares every type its
@@ -147,6 +149,7 @@ class FreshnessEntityListener :
             if (entity.status == SubmissionStatus.DRAFT) null
             else idOf(entity.exercise)?.let { PendingBump(ExerciseRef(it), SUBMISSION_ONLY) }
         is StudentAnswer -> idOf(entity.submission)?.let { PendingBump(SubmissionRef(it), SUBMISSION_ONLY) }
+        is SubmissionAttachment -> idOf(entity.submission)?.let { PendingBump(SubmissionRef(it), SUBMISSION_ONLY) }
         else -> null
     }
 

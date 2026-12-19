@@ -12,8 +12,10 @@ import com.example.lib4gz.courses.model.payload.UpdateModuleRequest
 import com.example.lib4gz.courses.repo.CourseRepo
 import com.example.lib4gz.courses.repo.LessonRepo
 import com.example.lib4gz.courses.repo.ModuleRepo
+import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import com.example.lib4gz.exercise.repo.ExerciseRepo
 import com.example.lib4gz.exercise.repo.QuestionRepo
+import com.example.lib4gz.exercise.repo.SubmissionAttachmentRepo
 import com.example.lib4gz.race.repo.RaceQuestionRepo
 import com.example.lib4gz.exercise.repo.SubmissionRepo
 import org.springframework.stereotype.Service
@@ -51,7 +53,9 @@ class ModuleServiceImpl(
     private val submissionRepo: SubmissionRepo,
     private val enrollmentService: EnrollmentService,
     private val moduleMapper: ModuleMapper,
-    private val transactionTemplate: TransactionTemplate
+    private val transactionTemplate: TransactionTemplate,
+    private val attachmentRepo: SubmissionAttachmentRepo,
+    private val attachmentSweepJob: AttachmentSweepJob
 ) : ModuleService {
 
     override fun createModule(courseId: String, userId: String, request: CreateModuleRequest): Mono<ModuleResponse> {
@@ -136,9 +140,13 @@ class ModuleServiceImpl(
                 raceQuestionRepo.hideByModuleId(moduleId)
                 questionRepo.hideByModuleId(moduleId)
                 exerciseRepo.hideByModuleId(moduleId)
+                // Photos after the exercises are hidden, never before: see SubmissionAttachmentRepo.
+                attachmentRepo.markDeletingByModuleId(moduleId)
                 lessonRepo.hideByModuleId(moduleId)
                 moduleRepo.delete(module)
             }
+            // After the commit only; it never throws.
+            attachmentSweepJob.passAfterDelete()
         }.subscribeOn(Schedulers.boundedElastic()).then()
     }
 

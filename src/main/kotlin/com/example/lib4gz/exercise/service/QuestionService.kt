@@ -4,6 +4,7 @@ import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
 import com.example.lib4gz.courses.service.EnrollmentService
+import com.example.lib4gz.exercise.model.entity.ExerciseType
 import com.example.lib4gz.exercise.model.entity.Question
 import com.example.lib4gz.exercise.model.entity.QuestionVisibility
 import com.example.lib4gz.exercise.model.mapper.QuestionMapper
@@ -51,6 +52,8 @@ class QuestionServiceImpl(
                 throw UnauthorizedException("Only teachers can create questions")
             }
 
+            rejectOpenAnswer(exerciseId)
+
             // Get current max order index
             var currentMaxIndex = questionRepo.findMaxOrderIndexByExerciseId(exerciseId) ?: -1
 
@@ -84,6 +87,8 @@ class QuestionServiceImpl(
             if (!enrollmentService.isTeacherInCourse(courseId, userId)) {
                 throw UnauthorizedException("Only teachers can update questions")
             }
+
+            rejectOpenAnswer(exerciseId)
 
             val created = mutableListOf<QuestionResponse>()
             val updated = mutableListOf<QuestionResponse>()
@@ -202,5 +207,14 @@ class QuestionServiceImpl(
             questions.map { questionMapper.toResponse(it) }
         }.flatMapMany { Flux.fromIterable(it) }
          .subscribeOn(Schedulers.boundedElastic())
+    }
+
+    private fun rejectOpenAnswer(exerciseId: String) {
+        val exercise = exerciseRepo.findById(exerciseId).orElseThrow {
+            ResourceNotFoundException("Exercise not found with id: $exerciseId")
+        }
+        if (exercise.type == ExerciseType.OPEN_ANSWER) {
+            throw BadRequestException("An open answer exercise has no question list.")
+        }
     }
 }

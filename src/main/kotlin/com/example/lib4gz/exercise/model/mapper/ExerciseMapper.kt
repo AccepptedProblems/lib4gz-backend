@@ -1,8 +1,11 @@
 package com.example.lib4gz.exercise.model.mapper
 
+import com.example.lib4gz.common.storage.ObjectStorage
 import com.example.lib4gz.courses.model.payload.UserSummary
 import com.example.lib4gz.exercise.model.entity.*
 import com.example.lib4gz.exercise.model.payload.*
+import com.example.lib4gz.exercise.repo.AttachmentRow
+import com.example.lib4gz.exercise.service.AttachmentLimits
 import org.springframework.stereotype.Component
 
 /**
@@ -64,7 +67,8 @@ class SubmissionMapper {
     fun toResponse(
         submission: Submission,
         answers: List<StudentAnswer>? = null,
-        questions: Map<String, Question>? = null
+        questions: Map<String, Question>? = null,
+        attachments: List<AttachmentResponse>? = null
     ): SubmissionResponse {
         return SubmissionResponse(
             id = submission.id,
@@ -91,7 +95,54 @@ class SubmissionMapper {
             createdAt = submission.createdAt,
             updatedAt = submission.updatedAt,
             submittedAt = submission.submittedAt,
-            approvedAt = submission.approvedAt
+            approvedAt = submission.approvedAt,
+            attachments = attachments
+        )
+    }
+}
+
+/**
+ * Maps a READY attachment to what a person receives: its fields and a view link that works for
+ * `AttachmentLimits.VIEW_LINK_TTL`. Signing makes no network call.
+ */
+@Component
+class AttachmentMapper(private val storage: ObjectStorage) {
+
+    /** One READY attachment. Storage must be on: `presignView` throws 503 when it is off. */
+    fun toResponse(attachment: SubmissionAttachment): AttachmentResponse {
+        require(attachment.status == AttachmentStatus.READY) { "Only a READY attachment is ever sent" }
+        return signed(
+            attachment.id, attachment.kind, attachment.contentType, attachment.sizeBytes,
+            attachment.objectKey, attachment.createdAt
+        )
+    }
+
+    /** The READY ones only, oldest first. Empty when storage is off. */
+    fun toResponses(rows: List<AttachmentRow>): List<AttachmentResponse> {
+        if (!storage.enabled) return emptyList()
+        return rows.filter { it.status == AttachmentStatus.READY }
+            .sortedWith(compareBy({ it.createdAt }, { it.id }))
+            .map { signed(it.id, it.kind, it.contentType, it.sizeBytes, it.objectKey, it.createdAt) }
+    }
+
+    private fun signed(
+        id: String,
+        kind: AttachmentKind,
+        contentType: String,
+        sizeBytes: Long,
+        objectKey: String,
+        createdAt: Long
+    ): AttachmentResponse {
+        // Taken before signing, so the link never runs out before the time the page is told.
+        val expiresAt = System.currentTimeMillis() + AttachmentLimits.VIEW_LINK_TTL.toMillis()
+        return AttachmentResponse(
+            id = id,
+            kind = kind,
+            contentType = contentType,
+            sizeBytes = sizeBytes,
+            url = storage.presignView(objectKey, AttachmentLimits.VIEW_LINK_TTL),
+            urlExpiresAt = expiresAt,
+            createdAt = createdAt
         )
     }
 }

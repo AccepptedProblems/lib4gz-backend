@@ -37,6 +37,13 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.mockingDetails
 import org.mockito.Mockito.`when`
 import java.util.Optional
+import com.example.lib4gz.common.storage.ObjectStorage
+import com.example.lib4gz.exercise.model.entity.AttachmentKind
+import com.example.lib4gz.exercise.model.entity.AttachmentStatus
+import com.example.lib4gz.exercise.model.mapper.AttachmentMapper
+import com.example.lib4gz.exercise.repo.AttachmentRow
+import com.example.lib4gz.exercise.repo.SubmissionAttachmentRepo
+import java.time.Duration
 
 /**
  * Saving answers, against mocked repositories and a mocked entity manager. What is counted is
@@ -53,10 +60,18 @@ class SubmissionServiceImplTest {
     private val enrollmentService = mock(EnrollmentService::class.java)
     private val entityManager = mock(EntityManager::class.java)
     private val repos = listOf(submissionRepo, studentAnswerRepo, exerciseRepo, questionRepo, userRepo)
+    private val attachmentRepo = mock(SubmissionAttachmentRepo::class.java)
+    private val storage = object : ObjectStorage {
+        override val enabled = true
+        override fun put(key: String, bytes: ByteArray, contentType: String) = error("not called")
+        override fun presignView(key: String, ttl: Duration) = "https://view.test/$key"
+        override fun delete(keys: List<String>) = error("not called")
+    }
 
     private val service = SubmissionServiceImpl(
         submissionRepo, studentAnswerRepo, exerciseRepo, questionRepo, userRepo,
-        exerciseService, enrollmentService, SubmissionMapper(), passThroughTransactionTemplate(), entityManager
+        exerciseService, enrollmentService, SubmissionMapper(), passThroughTransactionTemplate(), entityManager,
+        AttachmentReader(attachmentRepo, AttachmentMapper(storage), storage)
     )
 
     private val student = User(id = "usr_student", email = "s@x.com", username = "student", name = "Student")
@@ -137,6 +152,24 @@ class SubmissionServiceImplTest {
 
         assertEquals(one, repositoryCalls())
         assertEquals(41, persisted().size)
+    }
+
+    @Test
+    fun `a save answers with the submission's READY photos, read in one query after the save`() {
+        existingAnswers(1)
+        `when`(attachmentRepo.findReadyBySubmissionIds(listOf("sub_1"))).thenReturn(
+            listOf(
+                AttachmentRow(
+                    "att_1", "sub_1", AttachmentKind.IMAGE, AttachmentStatus.READY,
+                    "submissions/sub_1/att_1.jpg", "image/jpeg", 10, 1
+                )
+            )
+        )
+
+        val response = save("qst_1" to "new")
+
+        assertEquals(listOf("https://view.test/submissions/sub_1/att_1.jpg"), response.attachments!!.map { it.url })
+        assertEquals(1, mockingDetails(attachmentRepo).invocations.size)
     }
 
     @Test

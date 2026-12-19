@@ -40,6 +40,7 @@ import reactor.core.scheduler.Schedulers
  *   4. submissions (JOIN FETCH user)
  *   5. answers (JOIN FETCH question) — only when expand=answers
  *   6. questions per exercise — only when expand=questions
+ *   7. photos of every submission at once — only when expand=answers and storage is on
  */
 interface LessonSubmissionsService {
     fun getLessonSubmissions(
@@ -59,7 +60,8 @@ class LessonSubmissionsServiceImpl(
     private val studentAnswerRepo: StudentAnswerRepo,
     private val enrollmentRepo: EnrollmentRepo,
     private val questionMapper: QuestionMapper,
-    private val submissionMapper: SubmissionMapper
+    private val submissionMapper: SubmissionMapper,
+    private val attachmentReader: AttachmentReader
 ) : LessonSubmissionsService {
 
     override fun getLessonSubmissions(
@@ -120,6 +122,7 @@ class LessonSubmissionsServiceImpl(
      * Builds [SubmissionResponse]s for a batch of submissions.
      * - 1 batched answer query when `expand=answers`, else no answer query
      * - The answer query joins its question, so no separate question-by-id query is needed
+     * - 1 batched photo query with the answers, as photos go wherever answers go
      */
     private fun assembleSubmissionResponses(
         submissions: List<Submission>,
@@ -141,12 +144,14 @@ class LessonSubmissionsServiceImpl(
             .map { it.question }
             .distinctBy { it.id }
             .associateBy { it.id }
+        val attachmentsBySubmission = attachmentReader.forSubmissions(submissionIds)
 
         return submissions.map { submission ->
             submissionMapper.toResponse(
                 submission = submission,
                 answers = answersBySubmission[submission.id] ?: emptyList(),
-                questions = questionsById
+                questions = questionsById,
+                attachments = attachmentsBySubmission[submission.id].orEmpty()
             )
         }
     }

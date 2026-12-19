@@ -27,7 +27,9 @@ data class SubmissionResponse(
     val createdAt: Long,
     val updatedAt: Long,
     val submittedAt: Long?,
-    val approvedAt: Long?
+    val approvedAt: Long?,
+    /** READY photos only, oldest first. Set wherever [answers] is set; empty when storage is off. */
+    val attachments: List<AttachmentResponse>? = null
 )
 
 data class StudentAnswerResponse(

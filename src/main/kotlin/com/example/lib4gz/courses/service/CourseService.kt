@@ -21,8 +21,10 @@ import com.example.lib4gz.courses.repo.CourseRepo
 import com.example.lib4gz.courses.repo.EnrollmentRepo
 import com.example.lib4gz.courses.repo.LessonRepo
 import com.example.lib4gz.courses.repo.ModuleRepo
+import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import com.example.lib4gz.exercise.repo.ExerciseRepo
 import com.example.lib4gz.exercise.repo.QuestionRepo
+import com.example.lib4gz.exercise.repo.SubmissionAttachmentRepo
 import com.example.lib4gz.fisher.repo.FisherQuestionRepo
 import com.example.lib4gz.fisher.repo.FisherQuizRepo
 import com.example.lib4gz.fisher.service.FisherGameEnding
@@ -70,7 +72,9 @@ class CourseServiceImpl(
     private val fisherGameEnding: FisherGameEnding,
     private val enrollmentMapper: EnrollmentMapper,
     private val progressService: ProgressService,
-    private val transactionTemplate: TransactionTemplate
+    private val transactionTemplate: TransactionTemplate,
+    private val attachmentRepo: SubmissionAttachmentRepo,
+    private val attachmentSweepJob: AttachmentSweepJob
 ) : CourseService {
 
     override fun createCourse(userId: String, request: CreateCourseRequest): Mono<CourseResponse> {
@@ -184,10 +188,14 @@ class CourseServiceImpl(
                 raceQuestionRepo.hideByCourseId(courseId)
                 questionRepo.hideByCourseId(courseId)
                 exerciseRepo.hideByCourseId(courseId)
+                // Photos after the exercises are hidden, never before: see SubmissionAttachmentRepo.
+                attachmentRepo.markDeletingByCourseId(courseId)
                 lessonRepo.hideByCourseId(courseId)
                 moduleRepo.hideByCourseId(courseId)
                 courseRepo.delete(course)
             }
+            // After the commit only; it never throws.
+            attachmentSweepJob.passAfterDelete()
         }.subscribeOn(Schedulers.boundedElastic()).then()
     }
 

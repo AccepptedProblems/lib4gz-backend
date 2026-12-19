@@ -7,6 +7,7 @@ import com.example.lib4gz.auth.model.payload.LoginResponse
 import com.example.lib4gz.auth.model.payload.Token
 import com.example.lib4gz.auth.model.payload.UserResponse
 import com.example.lib4gz.auth.service.RefreshTokenService
+import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
@@ -39,6 +40,9 @@ class AuthPublicRoutesTest {
     // The real jobs sweep at startup: they would open a connection and delete expired rows in that database.
     @MockitoBean
     private lateinit var registrationCleanupJob: RegistrationCleanupJob
+
+    @MockitoBean
+    private lateinit var attachmentSweepJob: AttachmentSweepJob
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob

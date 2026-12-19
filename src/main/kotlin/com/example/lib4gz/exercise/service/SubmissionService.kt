@@ -53,7 +53,8 @@ class SubmissionServiceImpl(
     private val enrollmentService: EnrollmentService,
     private val submissionMapper: SubmissionMapper,
     private val transactionTemplate: TransactionTemplate,
-    private val entityManager: EntityManager
+    private val entityManager: EntityManager,
+    private val attachmentReader: AttachmentReader
 ) : SubmissionService {
 
     override fun createOrUpdateSubmission(exerciseId: String, userId: String, request: CreateSubmissionRequest): Mono<SubmissionResponse> {
@@ -110,7 +111,10 @@ class SubmissionServiceImpl(
 
             // After the commit, so a changed answer carries its new updatedAt.
             val ordered = answers.sortedBy { it.question.orderIndex }
-            submissionMapper.toResponse(submission, ordered, ordered.associate { it.question.id to it.question })
+            submissionMapper.toResponse(
+                submission, ordered, ordered.associate { it.question.id to it.question },
+                attachmentReader.forSubmission(submission.id)
+            )
         }.subscribeOn(Schedulers.boundedElastic())
     }
 
@@ -268,6 +272,6 @@ class SubmissionServiceImpl(
         } else {
             emptyMap()
         }
-        return submissionMapper.toResponse(submission, answers, questions)
+        return submissionMapper.toResponse(submission, answers, questions, attachmentReader.forSubmission(submission.id))
     }
 }
