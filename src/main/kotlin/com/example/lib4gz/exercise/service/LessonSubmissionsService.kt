@@ -95,7 +95,7 @@ class LessonSubmissionsServiceImpl(
                 if (expand.has(EXPAND_QUESTIONS)) {
                     questionRepo.findByExerciseIdInOrderByOrderIndexAsc(exerciseIds)
                         .groupBy { it.exerciseId }
-                        .mapValues { entry -> entry.value.map(questionMapper::toResponse) }
+                        .mapValues { entry -> entry.value.map { questionMapper.toResponse(it, forTeacher = true) } }
                 } else null
 
             val submissionResponses = assembleSubmissionResponses(submissions, expand)

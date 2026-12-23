@@ -12,12 +12,15 @@ import com.example.lib4gz.common.utils.IdGenerator
 import com.example.lib4gz.courses.service.EnrollmentService
 import com.example.lib4gz.exercise.model.entity.AttachmentStatus
 import com.example.lib4gz.exercise.model.entity.ExerciseType
+import com.example.lib4gz.exercise.model.entity.StudentAnswer
 import com.example.lib4gz.exercise.model.entity.Submission
 import com.example.lib4gz.exercise.model.entity.SubmissionAttachment
 import com.example.lib4gz.exercise.model.entity.SubmissionStatus
 import com.example.lib4gz.exercise.model.mapper.AttachmentMapper
 import com.example.lib4gz.exercise.model.payload.UploadAttachmentResponse
 import com.example.lib4gz.exercise.repo.ExerciseRepo
+import com.example.lib4gz.exercise.repo.QuestionRepo
+import com.example.lib4gz.exercise.repo.StudentAnswerRepo
 import com.example.lib4gz.exercise.repo.SubmissionAttachmentRepo
 import com.example.lib4gz.exercise.repo.SubmissionRepo
 import jakarta.persistence.EntityManager
@@ -61,6 +64,8 @@ class AttachmentServiceImpl internal constructor(
     private val exerciseRepo: ExerciseRepo,
     private val submissionRepo: SubmissionRepo,
     private val attachmentRepo: SubmissionAttachmentRepo,
+    private val studentAnswerRepo: StudentAnswerRepo,
+    private val questionRepo: QuestionRepo,
     private val userRepo: UserRepo,
     private val exerciseService: ExerciseService,
     private val enrollmentService: EnrollmentService,
@@ -77,6 +82,8 @@ class AttachmentServiceImpl internal constructor(
         exerciseRepo: ExerciseRepo,
         submissionRepo: SubmissionRepo,
         attachmentRepo: SubmissionAttachmentRepo,
+        studentAnswerRepo: StudentAnswerRepo,
+        questionRepo: QuestionRepo,
         userRepo: UserRepo,
         exerciseService: ExerciseService,
         enrollmentService: EnrollmentService,
@@ -85,8 +92,8 @@ class AttachmentServiceImpl internal constructor(
         transactionTemplate: TransactionTemplate,
         entityManager: EntityManager,
     ) : this(
-        exerciseRepo, submissionRepo, attachmentRepo, userRepo, exerciseService, enrollmentService, storage,
-        attachmentMapper, transactionTemplate, entityManager,
+        exerciseRepo, submissionRepo, attachmentRepo, studentAnswerRepo, questionRepo, userRepo, exerciseService,
+        enrollmentService, storage, attachmentMapper, transactionTemplate, entityManager,
         PhotoCheck(AttachmentLimits.MAX_BYTES, AttachmentLimits.MAX_SIDE, AttachmentLimits.JPEG_QUALITY)::clean,
         newPhotoScheduler(),
     )
@@ -239,7 +246,23 @@ class AttachmentServiceImpl internal constructor(
         if (attachment == null || attachment.status != AttachmentStatus.PENDING) return Published.Deleted
         // Through the entity, so the write is seen by entity listeners.
         attachment.status = AttachmentStatus.READY
+        photosChanged(submission)
         return Published.Ready(attachment)
+    }
+
+    /**
+     * A photo added or taken away changes the answer, so its mark goes and `answeredAt` moves. A draft's
+     * too: a teacher can read a draft, and must not mark what it held once it is handed in. Call it with
+     * the submission's lock held and none of its answers loaded before that lock. The exercise is an open
+     * answer, which has one question; work past DRAFT with no answer row gets one here, a draft at hand-in.
+     */
+    private fun photosChanged(submission: Submission) {
+        val answers = studentAnswerRepo.findBySubmissionIdInOrderedFetchQuestion(listOf(submission.id))
+        answers.forEach { it.answerChanged() }
+        if (answers.isEmpty() && !submission.isDraft()) {
+            questionRepo.findByExerciseIdOrderByOrderIndexAsc(submission.exercise.id).take(1)
+                .forEach { entityManager.persist(StudentAnswer(question = it, submission = submission)) }
+        }
     }
 
     private sealed interface Published {
@@ -276,6 +299,7 @@ class AttachmentServiceImpl internal constructor(
         val attachment = attachmentRepo.findForUpdate(attachmentId)
         if (attachment == null || attachment.status != AttachmentStatus.READY) throw notFound()
         attachment.status = AttachmentStatus.DELETING
+        photosChanged(submission)
         return attachment.objectKey
     }
 

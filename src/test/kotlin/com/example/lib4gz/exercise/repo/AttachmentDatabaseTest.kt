@@ -71,6 +71,8 @@ class AttachmentDatabaseTest {
     @Autowired private lateinit var exerciseRepo: com.example.lib4gz.exercise.repo.ExerciseRepo
     @Autowired private lateinit var submissionRepo: SubmissionRepo
     @Autowired private lateinit var attachmentRepo: SubmissionAttachmentRepo
+    @Autowired private lateinit var studentAnswerRepo: StudentAnswerRepo
+    @Autowired private lateinit var questionRepo: QuestionRepo
     @Autowired private lateinit var userRepo: UserRepo
     @Autowired private lateinit var exerciseService: ExerciseService
     @Autowired private lateinit var enrollmentService: EnrollmentService
@@ -96,7 +98,7 @@ class AttachmentDatabaseTest {
 
     private val service by lazy {
         AttachmentServiceImpl(
-            exerciseRepo, submissionRepo, attachmentRepo, userRepo, exerciseService, enrollmentService, storage,
+            exerciseRepo, submissionRepo, attachmentRepo, studentAnswerRepo, questionRepo, userRepo, exerciseService, enrollmentService, storage,
             AttachmentMapper(storage), transactionTemplate, entityManager,
             { _, _ -> onCheck(); byteArrayOf(1, 2, 3) },
             scheduler

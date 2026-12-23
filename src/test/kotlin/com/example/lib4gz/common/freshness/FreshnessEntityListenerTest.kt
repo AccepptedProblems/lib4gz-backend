@@ -95,10 +95,10 @@ class FreshnessEntityListenerTest {
     }
 
     @Test
-    fun `exercise maps to EXERCISE, LESSON and SYLLABUS`() {
+    fun `exercise maps to EXERCISE, LESSON, SYLLABUS and SUBMISSION, since a new type marks its answers again`() {
         val bump = listener.toPendingBump(exercise)!!
         assertEquals(FreshnessEntityListener.LessonRef("les_1"), bump.ref)
-        assertEquals(setOf(EXERCISE, LESSON, SYLLABUS), bump.types)
+        assertEquals(setOf(EXERCISE, LESSON, SYLLABUS, SUBMISSION), bump.types)
     }
 
     @Test

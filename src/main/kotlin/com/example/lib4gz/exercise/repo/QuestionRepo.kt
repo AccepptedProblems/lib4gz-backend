@@ -6,6 +6,14 @@ import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
 import org.springframework.stereotype.Repository
 
+/** What one person was given back on an exercise they handed in: three counts of their answers. */
+interface MarkCountsRow {
+    val exerciseId: String
+    val rightCount: Int
+    val markedCount: Int
+    val commentCount: Int
+}
+
 @Repository
 interface QuestionRepo : JpaRepository<Question, String> {
 
@@ -27,8 +35,24 @@ interface QuestionRepo : JpaRepository<Question, String> {
      */
     fun findByExerciseIdInOrderByOrderIndexAsc(exerciseIds: Collection<String>): List<Question>
 
-    // The hide* updates serve a parent's delete. `NOW()` is the transaction's start, the same value
-    // the parent's own `@SQLDelete` writes, so one timestamp finds the whole delete.
+    /**
+     * One row for each exercise of the lesson that [userId], a student of the course, handed in. Answers to
+     * deleted questions are not counted. It checks no access: pass the caller's own id and no other.
+     */
+    @Query(
+        "SELECT e.id AS exerciseId, COUNT(sa.id) FILTER (WHERE sa.mark = 'RIGHT') AS rightCount, " +
+            "COUNT(sa.mark) AS markedCount, " +
+            "COUNT(sa.id) FILTER (WHERE ${ReviewReadRepo.HAS_COMMENT}) AS commentCount " +
+            "FROM ${ReviewReadRepo.HANDED_IN_WORK} " +
+            "LEFT JOIN (${ReviewReadRepo.VISIBLE_ANSWERS}) ON sa.submission_id = s.id " +
+            "WHERE l.id = :lessonId AND s.user_id = :userId GROUP BY e.id",
+        nativeQuery = true
+    )
+    fun countMarks(lessonId: String, userId: String): List<MarkCountsRow>
+
+    // The hide* updates serve a delete that holds the exercises' rows (`ExerciseRepo.lockForDelete*`). `NOW()`
+    // is the transaction's start, the same value the parent's own `@SQLDelete` writes, so one timestamp finds
+    // the whole delete.
 
     @Modifying
     @Query(
@@ -41,27 +65,8 @@ interface QuestionRepo : JpaRepository<Question, String> {
     @Modifying
     @Query(
         "UPDATE questions SET deleted_at = CAST(EXTRACT(EPOCH FROM NOW()) * 1000 AS bigint) " +
-            "WHERE deleted_at IS NULL AND exercise_id IN (SELECT id FROM exercises WHERE lesson_id = :lessonId)",
+            "WHERE exercise_id IN (:lockedIds) AND deleted_at IS NULL",
         nativeQuery = true
     )
-    fun hideByLessonId(lessonId: String): Int
-
-    @Modifying
-    @Query(
-        "UPDATE questions SET deleted_at = CAST(EXTRACT(EPOCH FROM NOW()) * 1000 AS bigint) " +
-            "WHERE deleted_at IS NULL AND exercise_id IN (" +
-            "SELECT e.id FROM exercises e JOIN lessons l ON e.lesson_id = l.id WHERE l.module_id = :moduleId)",
-        nativeQuery = true
-    )
-    fun hideByModuleId(moduleId: String): Int
-
-    @Modifying
-    @Query(
-        "UPDATE questions SET deleted_at = CAST(EXTRACT(EPOCH FROM NOW()) * 1000 AS bigint) " +
-            "WHERE deleted_at IS NULL AND exercise_id IN (" +
-            "SELECT e.id FROM exercises e JOIN lessons l ON e.lesson_id = l.id " +
-            "JOIN modules m ON l.module_id = m.id WHERE m.course_id = :courseId)",
-        nativeQuery = true
-    )
-    fun hideByCourseId(courseId: String): Int
+    fun hideByLockedExercises(lockedIds: Collection<String>): Int
 }

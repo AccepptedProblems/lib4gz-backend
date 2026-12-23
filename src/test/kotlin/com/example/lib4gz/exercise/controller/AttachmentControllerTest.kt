@@ -14,6 +14,8 @@ import com.example.lib4gz.exercise.model.entity.Exercise
 import com.example.lib4gz.exercise.model.entity.ExerciseType
 import com.example.lib4gz.exercise.model.mapper.AttachmentMapper
 import com.example.lib4gz.exercise.repo.ExerciseRepo
+import com.example.lib4gz.exercise.repo.QuestionRepo
+import com.example.lib4gz.exercise.repo.StudentAnswerRepo
 import com.example.lib4gz.exercise.repo.SubmissionAttachmentRepo
 import com.example.lib4gz.exercise.repo.SubmissionRepo
 import com.example.lib4gz.exercise.service.AttachmentServiceImpl
@@ -67,7 +69,8 @@ class AttachmentControllerTest {
     private val entityManager = mock(EntityManager::class.java)
 
     private val service = AttachmentServiceImpl(
-        exerciseRepo, submissionRepo, attachmentRepo, mock(UserRepo::class.java), exerciseService, enrollmentService,
+        exerciseRepo, submissionRepo, attachmentRepo, mock(StudentAnswerRepo::class.java), mock(QuestionRepo::class.java),
+        mock(UserRepo::class.java), exerciseService, enrollmentService,
         storage, AttachmentMapper(storage), passThroughTransactionTemplate(), entityManager
     )
 

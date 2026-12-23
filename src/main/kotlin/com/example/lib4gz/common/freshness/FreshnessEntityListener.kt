@@ -138,8 +138,14 @@ class FreshnessEntityListener :
             )
         }
         is Exercise -> idOf(entity.lesson)?.let {
-            val types = setOf(FreshnessResourceType.EXERCISE, FreshnessResourceType.LESSON, FreshnessResourceType.SYLLABUS)
-            PendingBump(LessonRef(it), if (deleted) types + FreshnessResourceType.SUBMISSION else types)
+            // SUBMISSION: a change of type marks the handed-in answers again with bulk updates.
+            PendingBump(
+                LessonRef(it),
+                setOf(
+                    FreshnessResourceType.EXERCISE, FreshnessResourceType.LESSON,
+                    FreshnessResourceType.SYLLABUS, FreshnessResourceType.SUBMISSION
+                )
+            )
         }
         is Question -> PendingBump(
             ExerciseRef(entity.exerciseId),

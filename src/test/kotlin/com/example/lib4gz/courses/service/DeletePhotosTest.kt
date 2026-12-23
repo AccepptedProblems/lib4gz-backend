@@ -34,12 +34,14 @@ import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 import java.util.Optional
 
 /**
- * The lesson, module and course deletes mark their photos after the exercises are hidden, in the same
- * transaction, and run one sweep pass after it. The SQL of the marks runs in `AttachmentDeleteDatabaseTest`.
+ * The lesson, module and course deletes take their exercises' rows, hide the questions, then the exercises,
+ * and mark their photos after that, in the same transaction, and run one sweep pass after it. The SQL of the
+ * marks runs in `AttachmentDeleteDatabaseTest`, the locks in `DeleteLockDatabaseTest`.
  */
 class DeletePhotosTest {
 
@@ -47,6 +49,7 @@ class DeletePhotosTest {
     private val moduleRepo = mock(ModuleRepo::class.java)
     private val lessonRepo = mock(LessonRepo::class.java)
     private val exerciseRepo = mock(ExerciseRepo::class.java)
+    private val questionRepo = mock(QuestionRepo::class.java)
     private val attachmentRepo = mock(SubmissionAttachmentRepo::class.java)
     private val sweep = mock(AttachmentSweepJob::class.java)
     private val enrollmentService = mock(EnrollmentService::class.java)
@@ -58,14 +61,14 @@ class DeletePhotosTest {
     private val lesson = Lesson(id = "les_1", module = module, title = "L", orderIndex = 0)
 
     private val lessons = LessonServiceImpl(
-        lessonRepo, moduleRepo, mock(SummaryRepo::class.java), exerciseRepo, mock(QuestionRepo::class.java),
+        lessonRepo, moduleRepo, mock(SummaryRepo::class.java), exerciseRepo, questionRepo,
         mock(SubmissionRepo::class.java), mock(ExerciseService::class.java), enrollmentService,
         mock(LessonMapper::class.java), mock(ModuleMapper::class.java), mock(SummaryMapper::class.java),
         transactionTemplate, attachmentRepo, sweep
     )
 
     private val modules = ModuleServiceImpl(
-        moduleRepo, courseRepo, lessonRepo, exerciseRepo, mock(QuestionRepo::class.java),
+        moduleRepo, courseRepo, lessonRepo, exerciseRepo, questionRepo,
         mock(RaceQuestionRepo::class.java), mock(SubmissionRepo::class.java), enrollmentService,
         mock(ModuleMapper::class.java), transactionTemplate, attachmentRepo, sweep
     )
@@ -77,7 +80,7 @@ class DeletePhotosTest {
         moduleRepo = moduleRepo,
         lessonRepo = lessonRepo,
         exerciseRepo = exerciseRepo,
-        questionRepo = mock(QuestionRepo::class.java),
+        questionRepo = questionRepo,
         raceQuestionRepo = mock(RaceQuestionRepo::class.java),
         fisherQuizRepo = mock(FisherQuizRepo::class.java),
         fisherQuestionRepo = mock(FisherQuestionRepo::class.java),
@@ -95,36 +98,45 @@ class DeletePhotosTest {
         `when`(moduleRepo.findById("mod_1")).thenReturn(Optional.of(module))
         `when`(courseRepo.findById("crs_1")).thenReturn(Optional.of(course))
         `when`(enrollmentService.isTeacherInCourse("crs_1", "usr_t")).thenReturn(true)
+        `when`(exerciseRepo.lockForDeleteByLessonId("les_1")).thenReturn(listOf("exc_1", "exc_2"))
+        `when`(exerciseRepo.lockForDeleteByModuleId("mod_1")).thenReturn(listOf("exc_1", "exc_2"))
+        `when`(exerciseRepo.lockForDeleteByCourseId("crs_1")).thenReturn(listOf("exc_1", "exc_2"))
     }
 
     @Test
-    fun `a lesson delete marks its photos after hiding its exercises, then runs one pass`() {
+    fun `a lesson delete takes its exercises, hides their questions and them, marks its photos, then runs one pass`() {
         lessons.deleteLesson("les_1", "usr_t").block()
 
-        val order = inOrder(exerciseRepo, attachmentRepo, lessonRepo, sweep)
-        order.verify(exerciseRepo).hideByLessonId("les_1")
+        val order = inOrder(exerciseRepo, questionRepo, attachmentRepo, lessonRepo, sweep)
+        order.verify(exerciseRepo).lockForDeleteByLessonId("les_1")
+        order.verify(questionRepo).hideByLockedExercises(listOf("exc_1", "exc_2"))
+        order.verify(exerciseRepo).hideLocked(listOf("exc_1", "exc_2"))
         order.verify(attachmentRepo).markDeletingByLessonId("les_1")
         order.verify(lessonRepo).delete(lesson)
         order.verify(sweep).passAfterDelete()
     }
 
     @Test
-    fun `a module delete marks its photos after hiding its exercises, then runs one pass`() {
+    fun `a module delete takes its exercises, hides their questions and them, marks its photos, then runs one pass`() {
         modules.deleteModule("mod_1", "usr_t").block()
 
-        val order = inOrder(exerciseRepo, attachmentRepo, moduleRepo, sweep)
-        order.verify(exerciseRepo).hideByModuleId("mod_1")
+        val order = inOrder(exerciseRepo, questionRepo, attachmentRepo, moduleRepo, sweep)
+        order.verify(exerciseRepo).lockForDeleteByModuleId("mod_1")
+        order.verify(questionRepo).hideByLockedExercises(listOf("exc_1", "exc_2"))
+        order.verify(exerciseRepo).hideLocked(listOf("exc_1", "exc_2"))
         order.verify(attachmentRepo).markDeletingByModuleId("mod_1")
         order.verify(moduleRepo).delete(module)
         order.verify(sweep).passAfterDelete()
     }
 
     @Test
-    fun `a course delete marks its photos after hiding its exercises, then runs one pass`() {
+    fun `a course delete takes its exercises, hides their questions and them, marks its photos, then runs one pass`() {
         courses.deleteCourse("crs_1", "usr_t").block()
 
-        val order = inOrder(exerciseRepo, attachmentRepo, courseRepo, sweep)
-        order.verify(exerciseRepo).hideByCourseId("crs_1")
+        val order = inOrder(exerciseRepo, questionRepo, attachmentRepo, courseRepo, sweep)
+        order.verify(exerciseRepo).lockForDeleteByCourseId("crs_1")
+        order.verify(questionRepo).hideByLockedExercises(listOf("exc_1", "exc_2"))
+        order.verify(exerciseRepo).hideLocked(listOf("exc_1", "exc_2"))
         order.verify(attachmentRepo).markDeletingByCourseId("crs_1")
         order.verify(courseRepo).delete(course)
         order.verify(sweep).passAfterDelete()
@@ -136,6 +148,7 @@ class DeletePhotosTest {
         assertThrows(UnauthorizedException::class.java) { modules.deleteModule("mod_1", "usr_other").block() }
         assertThrows(UnauthorizedException::class.java) { courses.deleteCourse("crs_1", "usr_other").block() }
 
+        verifyNoInteractions(exerciseRepo, questionRepo)
         verify(attachmentRepo, never()).markDeletingByLessonId(anyString())
         verify(attachmentRepo, never()).markDeletingByModuleId(anyString())
         verify(attachmentRepo, never()).markDeletingByCourseId(anyString())

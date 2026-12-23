@@ -2,6 +2,8 @@ package com.example.lib4gz.exercise.controller
 
 import com.example.lib4gz.common.config.common.PZRequestHeader
 import com.example.lib4gz.exercise.model.payload.CreateSubmissionRequest
+import com.example.lib4gz.exercise.model.payload.MarkRequest
+import com.example.lib4gz.exercise.model.payload.StudentAnswerResponse
 import com.example.lib4gz.exercise.model.payload.SubmissionResponse
 import com.example.lib4gz.exercise.service.SubmissionService
 import org.springframework.http.HttpStatus
@@ -81,6 +83,15 @@ class SubmissionController(
         @RequestHeader(PZRequestHeader.USER_ID) userId: String
     ): Mono<SubmissionResponse> {
         return submissionService.addTeacherComment(answerId, userId, body.comment)
+    }
+
+    @PutMapping("/answers/{answerId}/mark")
+    fun markAnswer(
+        @PathVariable answerId: String,
+        @RequestBody body: MarkRequest,
+        @RequestHeader(PZRequestHeader.USER_ID) userId: String
+    ): Mono<StudentAnswerResponse> {
+        return submissionService.markAnswer(answerId, userId, body)
     }
 }
 

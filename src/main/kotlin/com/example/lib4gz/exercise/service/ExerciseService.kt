@@ -144,8 +144,13 @@ class ExerciseServiceImpl(
             val questionCount = questionRepo.countByExerciseId(exerciseId).toInt()
             val mySub = submissionRepo.findByExercise_IdAndUser_Id(exerciseId, userId)
 
+            // Asked once, and only when an expansion depends on it.
+            val isTeacher = (expand.has(EXPAND_QUESTIONS) || expand.has(EXPAND_SUBMISSION_COUNT)) &&
+                enrollmentService.isTeacherInCourse(courseId, userId)
+
             val questions = if (expand.has(EXPAND_QUESTIONS)) {
-                questionRepo.findByExerciseIdOrderByOrderIndexAsc(exerciseId).map(questionMapper::toResponse)
+                questionRepo.findByExerciseIdOrderByOrderIndexAsc(exerciseId)
+                    .map { questionMapper.toResponse(it, forTeacher = isTeacher) }
             } else null
 
             val mySubmission = if (expand.has(EXPAND_MY_SUBMISSION) && mySub != null) {
@@ -153,7 +158,7 @@ class ExerciseServiceImpl(
             } else null
 
             val submissionCount =
-                if (expand.has(EXPAND_SUBMISSION_COUNT) && enrollmentService.isTeacherInCourse(courseId, userId)) {
+                if (expand.has(EXPAND_SUBMISSION_COUNT) && isTeacher) {
                     submissionRepo.countByExercise_Id(exerciseId).toInt()
                 } else null
 
@@ -187,6 +192,12 @@ class ExerciseServiceImpl(
             }
 
             transactionTemplate.execute {
+                // Locked, then loaded again: the save writes the whole row, and the type read above may be old.
+                val notFound = { ResourceNotFoundException("Exercise not found with id: $exerciseId") }
+                attachmentRepo.lockVisibleExerciseForUpdate(exerciseId) ?: throw notFound()
+                val exercise = exerciseRepo.findById(exerciseId).orElseThrow(notFound)
+                val typeBefore = exercise.type
+
                 request.title?.let { exercise.title = it }
                 request.type?.let { exercise.type = it }
                 request.settings?.let { exercise.settings = it }
@@ -200,12 +211,28 @@ class ExerciseServiceImpl(
                         questionRepo.save(it)
                     }
                 }
+                followType(exerciseId, typeBefore, saved.type)
                 saved
             }!!.let { savedExercise ->
                 val questionCount = questionRepo.countByExerciseId(exerciseId).toInt()
                 exerciseMapper.toResponse(savedExercise, questionCount)
             }
         }.subscribeOn(Schedulers.boundedElastic())
+    }
+
+    /**
+     * Only a multiple-choice exercise has a key: becoming one marks its handed-in answers, and ceasing to
+     * be one takes the key's marks back. The submissions are locked first: a write that began under the old
+     * type holds no exercise lock, and must have ended before its answers are marked.
+     */
+    private fun followType(exerciseId: String, before: ExerciseType, now: ExerciseType) {
+        if (before == now || ExerciseType.MULTIPLE_CHOICE !in setOf(before, now)) return
+        submissionRepo.lockByExerciseId(exerciseId)
+        for (question in questionRepo.findByExerciseId(exerciseId)) {
+            val key = QuestionKey.rightTexts(question)
+            if (key.isEmpty()) continue
+            studentAnswerRepo.followKey(question, if (now == ExerciseType.MULTIPLE_CHOICE) key else emptySet())
+        }
     }
 
     override fun deleteExercise(exerciseId: String, userId: String): Mono<Void> {
@@ -220,6 +247,10 @@ class ExerciseServiceImpl(
                 if (!enrollmentService.isTeacherInCourse(courseId, userId)) {
                     throw UnauthorizedException("Only teachers can delete exercises")
                 }
+
+                // The exercise's row before any question, as every write of questions takes it. Null: a delete
+                // this one waited for has hidden it all, and its time stays.
+                exerciseRepo.lockForDelete(exerciseId) ?: return@execute
 
                 // Its questions are hidden with it. Submissions keep no flag of their own: they are
                 // reached only through the exercise.
@@ -250,7 +281,8 @@ class ExerciseServiceImpl(
             val exercises = exerciseRepo.findByLesson_IdOrderByOrderIndexAscCreatedAtAsc(lessonId)
             if (exercises.isEmpty()) return@fromCallable emptyList<ExerciseResponse>()
 
-            assembleExerciseResponses(exercises, userId, expand)
+            val isTeacher = expand.has(EXPAND_QUESTIONS) && enrollmentService.isTeacherInCourse(courseId, userId)
+            assembleExerciseResponses(lessonId, exercises, userId, isTeacher, expand)
         }.flatMapMany { Flux.fromIterable(it) }
             .subscribeOn(Schedulers.boundedElastic())
     }
@@ -268,8 +300,10 @@ class ExerciseServiceImpl(
      * to centralise the N+1-avoidance logic.
      */
     private fun assembleExerciseResponses(
+        lessonId: String,
         exercises: List<Exercise>,
         userId: String,
+        isTeacher: Boolean,
         expand: ExpandTokens
     ): List<ExerciseResponse> {
         val exerciseIds = exercises.map { it.id }
@@ -282,7 +316,7 @@ class ExerciseServiceImpl(
         val questionsByExercise: Map<String, List<QuestionResponse>>? = if (expand.has(EXPAND_QUESTIONS)) {
             questionRepo.findByExerciseIdInOrderByOrderIndexAsc(exerciseIds)
                 .groupBy { it.exerciseId }
-                .mapValues { entry -> entry.value.map(questionMapper::toResponse) }
+                .mapValues { entry -> entry.value.map { questionMapper.toResponse(it, forTeacher = isTeacher) } }
         } else null
 
         val mySubmissionsExpanded: Map<String, SubmissionResponse>? = if (expand.has(EXPAND_MY_SUBMISSION)) {
@@ -290,8 +324,13 @@ class ExerciseServiceImpl(
                 .associateBy { it.exerciseId }
         } else null
 
+        val myMarks = if (expand.has(EXPAND_MY_MARKS)) {
+            questionRepo.countMarks(lessonId, userId).associateBy { it.exerciseId }
+        } else emptyMap()
+
         return exercises.map { exercise ->
             val sub = mySubmissionsById[exercise.id]
+            val marks = myMarks[exercise.id]
             exerciseMapper.toResponse(
                 exercise = exercise,
                 questionCount = questionCountsById[exercise.id] ?: 0,
@@ -299,6 +338,10 @@ class ExerciseServiceImpl(
                 mySubmissionId = sub?.id,
                 questions = questionsByExercise?.get(exercise.id),
                 mySubmission = mySubmissionsExpanded?.get(exercise.id)
+            ).copy(
+                myRightCount = marks?.rightCount,
+                myMarkedCount = marks?.markedCount,
+                myCommentCount = marks?.commentCount
             )
         }
     }
@@ -350,5 +393,6 @@ class ExerciseServiceImpl(
         const val EXPAND_QUESTIONS = "questions"
         const val EXPAND_MY_SUBMISSION = "mysubmission"
         const val EXPAND_SUBMISSION_COUNT = "submissioncount"
+        const val EXPAND_MY_MARKS = "mymarks"
     }
 }

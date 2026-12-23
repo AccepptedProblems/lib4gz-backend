@@ -164,6 +164,7 @@ data class Submission(
     }
 
     fun isDraft(): Boolean = status == SubmissionStatus.DRAFT
+    fun isHandedIn(): Boolean = status == SubmissionStatus.SUBMITTED || status == SubmissionStatus.APPROVED
     fun isSubmitted(): Boolean = status == SubmissionStatus.SUBMITTED
     fun isApproved(): Boolean = status == SubmissionStatus.APPROVED
     fun needsRevision(): Boolean = status == SubmissionStatus.NEEDS_REVISION
@@ -174,6 +175,17 @@ enum class SubmissionStatus {
     SUBMITTED,
     APPROVED,
     NEEDS_REVISION
+}
+
+enum class AnswerMark {
+    RIGHT,
+    WRONG
+}
+
+/** Who set the mark: a teacher, or the question's own key. */
+enum class MarkSource {
+    TEACHER,
+    KEY
 }
 
 enum class QuestionVisibility {
@@ -205,6 +217,18 @@ data class StudentAnswer(
     @Column(name = "teacher_comment", columnDefinition = "TEXT")
     var teacherComment: String? = null,
 
+    @Enumerated(EnumType.STRING)
+    @Column(length = 10)
+    var mark: AnswerMark? = null,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "mark_source", length = 10)
+    var markSource: MarkSource? = null,
+
+    /** When the answer's text or photos last changed. Not `updatedAt`, which a mark or a comment moves too. */
+    @Column(name = "answered_at", nullable = false)
+    var answeredAt: Long = Instant.now().toEpochMilli(),
+
     @Column(name = "created_at", nullable = false, updatable = false)
     val createdAt: Long = Instant.now().toEpochMilli(),
 
@@ -213,6 +237,18 @@ data class StudentAnswer(
 ) {
     @PreUpdate
     fun preUpdate() {
-        updatedAt = Instant.now().toEpochMilli()
+        // Always forward, as answeredAt: the web app takes the copy with the later one for the newer.
+        updatedAt = maxOf(Instant.now().toEpochMilli(), updatedAt + 1)
+    }
+
+    /**
+     * Every change of the text or the photos calls this: the mark was for what stood before.
+     * [answeredAt] always moves, also within one millisecond or when the clock steps back, since a
+     * teacher's mark is refused by comparing it.
+     */
+    fun answerChanged() {
+        mark = null
+        markSource = null
+        answeredAt = maxOf(Instant.now().toEpochMilli(), answeredAt + 1)
     }
 }

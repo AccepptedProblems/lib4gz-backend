@@ -48,6 +48,17 @@ interface SubmissionAttachmentRepo : JpaRepository<SubmissionAttachment, String>
     )
     fun lockVisibleExercise(exerciseId: String): String?
 
+    /**
+     * The exercise's type, read with its row locked for writing until the transaction ends, or null when
+     * it is hidden or gone. Whatever changes a key takes it first (a question's options, the exercise's
+     * type), so it waits for every write that holds [lockVisibleExercise], and those wait for it.
+     */
+    @Query(
+        value = "SELECT type FROM exercises WHERE id = :exerciseId AND deleted_at IS NULL FOR UPDATE",
+        nativeQuery = true
+    )
+    fun lockVisibleExerciseForUpdate(exerciseId: String): String?
+
     /** The attachment with its row write-locked. Call it before anything loads the row in the same transaction. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT a FROM SubmissionAttachment a WHERE a.id = :id")

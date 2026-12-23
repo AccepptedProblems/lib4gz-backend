@@ -17,9 +17,13 @@ import com.example.lib4gz.courses.model.entity.Course
 import com.example.lib4gz.courses.model.entity.Lesson
 import com.example.lib4gz.courses.model.entity.Module
 import com.example.lib4gz.courses.service.EnrollmentService
+import com.example.lib4gz.exercise.model.entity.AnswerMark
 import com.example.lib4gz.exercise.model.entity.AttachmentStatus
 import com.example.lib4gz.exercise.model.entity.Exercise
 import com.example.lib4gz.exercise.model.entity.ExerciseType
+import com.example.lib4gz.exercise.model.entity.MarkSource
+import com.example.lib4gz.exercise.model.entity.Question
+import com.example.lib4gz.exercise.model.entity.StudentAnswer
 import com.example.lib4gz.exercise.model.entity.Submission
 import com.example.lib4gz.exercise.model.entity.SubmissionAttachment
 import com.example.lib4gz.exercise.model.entity.SubmissionStatus
@@ -27,6 +31,8 @@ import com.example.lib4gz.exercise.model.mapper.AttachmentMapper
 import com.example.lib4gz.exercise.model.payload.UploadAttachmentResponse
 import com.example.lib4gz.exercise.repo.AttachmentOwnerRow
 import com.example.lib4gz.exercise.repo.ExerciseRepo
+import com.example.lib4gz.exercise.repo.QuestionRepo
+import com.example.lib4gz.exercise.repo.StudentAnswerRepo
 import com.example.lib4gz.exercise.repo.SubmissionAttachmentRepo
 import com.example.lib4gz.exercise.repo.SubmissionRepo
 import jakarta.persistence.EntityManager
@@ -41,6 +47,7 @@ import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.ArgumentMatchers.anyString
 import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.mockingDetails
 import org.mockito.Mockito.never
@@ -128,6 +135,8 @@ class AttachmentServiceImplTest {
     private val exerciseRepo = mock(ExerciseRepo::class.java)
     private val submissionRepo = mock(SubmissionRepo::class.java)
     private val attachmentRepo = mock(SubmissionAttachmentRepo::class.java)
+    private val studentAnswerRepo = mock(StudentAnswerRepo::class.java)
+    private val questionRepo = mock(QuestionRepo::class.java)
     private val userRepo = mock(UserRepo::class.java)
     private val exerciseService = mock(ExerciseService::class.java)
     private val enrollmentService = mock(EnrollmentService::class.java)
@@ -161,7 +170,8 @@ class AttachmentServiceImplTest {
 
     private fun service(scheduler: Scheduler = Schedulers.newBoundedElastic(2, 4, "photo-check-test").also { schedulers += it }) =
         AttachmentServiceImpl(
-            exerciseRepo, submissionRepo, attachmentRepo, userRepo, exerciseService, enrollmentService, storage,
+            exerciseRepo, submissionRepo, attachmentRepo, studentAnswerRepo, questionRepo, userRepo, exerciseService,
+            enrollmentService, storage,
             AttachmentMapper(storage), countingTransactionTemplate(), entityManager,
             { name, bytes -> checks.incrementAndGet(); check(name, bytes) },
             scheduler
@@ -179,6 +189,7 @@ class AttachmentServiceImplTest {
             when (entity) {
                 is Submission -> persisted[entity.id] = entity
                 is SubmissionAttachment -> persisted[entity.id] = entity
+                is StudentAnswer -> persisted[entity.id] = entity
             }
             null
         }.`when`(entityManager).persist(anyValue())
@@ -610,6 +621,122 @@ class AttachmentServiceImplTest {
         }
         assertTrue(storage.deletes.isEmpty())
         verify(attachmentRepo, never()).deleteDeleting(anyString())
+    }
+
+    // A photo added or taken away changes the answer
+
+    private val question = Question(id = "qst_1", exerciseId = "exc_1", content = "Q", orderIndex = 0)
+
+    private fun changeByUpload(status: SubmissionStatus) {
+        existingSubmission(status)
+        upload()
+    }
+
+    private fun changeByRemove(status: SubmissionStatus) {
+        ownedAttachment()
+        submission.status = status
+        remove()
+    }
+
+    /** Both ways a submission's photos change: an upload becoming READY, and a remove. */
+    private val changes: List<(SubmissionStatus) -> Unit> = listOf(::changeByUpload, ::changeByRemove)
+
+    private fun markedAnswer(): StudentAnswer {
+        val answer = StudentAnswer(
+            question = question, submission = submission, answer = "a", teacherComment = "Nice",
+            mark = AnswerMark.RIGHT, markSource = MarkSource.TEACHER, answeredAt = 100
+        )
+        `when`(studentAnswerRepo.findBySubmissionIdInOrderedFetchQuestion(listOf("sub_1"))).thenReturn(listOf(answer))
+        return answer
+    }
+
+    private fun state(a: StudentAnswer) = listOf(a.answer, a.teacherComment, a.mark, a.markSource, a.answeredAt)
+
+    private fun persistedAnswers() = persisted.values.filterIsInstance<StudentAnswer>()
+
+    private fun assertMarkGone(status: SubmissionStatus) {
+        for (change in changes) {
+            val answer = markedAnswer()
+
+            change(status)
+
+            assertEquals(null, answer.mark)
+            assertEquals(null, answer.markSource)
+            assertTrue(answer.answeredAt > 100)
+            assertEquals("a", answer.answer)
+            assertEquals("Nice", answer.teacherComment)
+        }
+    }
+
+    @Test
+    fun `a photo change on handed-in work clears the mark and moves answeredAt, text and comment stay`() =
+        assertMarkGone(SubmissionStatus.SUBMITTED)
+
+    @Test
+    fun `a photo change on work sent back for revision clears the mark too`() =
+        assertMarkGone(SubmissionStatus.NEEDS_REVISION)
+
+    @Test
+    fun `a photo change on handed-in work with no answer row creates one with no text`() {
+        `when`(questionRepo.findByExerciseIdOrderByOrderIndexAsc("exc_1")).thenReturn(listOf(question))
+        for (change in changes) {
+            persisted.clear()
+
+            change(SubmissionStatus.SUBMITTED)
+
+            val row = persistedAnswers().single()
+            assertEquals(question, row.question)
+            assertEquals(null, row.answer)
+            assertTrue(row.submission === submission)
+        }
+    }
+
+    @Test
+    fun `a photo change on a draft moves answeredAt too`() = assertMarkGone(SubmissionStatus.DRAFT)
+
+    @Test
+    fun `a photo change on a draft with no answer row creates none`() {
+        `when`(questionRepo.findByExerciseIdOrderByOrderIndexAsc("exc_1")).thenReturn(listOf(question))
+        for (change in changes) change(SubmissionStatus.DRAFT)
+
+        assertTrue(persistedAnswers().isEmpty())
+    }
+
+    @Test
+    fun `a refused photo change leaves the marks`() {
+        val answer = markedAnswer()
+        val before = state(answer)
+
+        // Approved before a remove, and approved while an upload was being stored.
+        refused<BadRequestException> { changeByRemove(SubmissionStatus.APPROVED) }
+        storage.onPut = { submission.status = SubmissionStatus.APPROVED }
+        refused<BadRequestException> { changeByUpload(SubmissionStatus.SUBMITTED) }
+        storage.onPut = {}
+
+        // A row no longer PENDING on publish.
+        doAnswer {
+            (persisted[it.arguments[0]] as? SubmissionAttachment)?.also { row -> row.status = AttachmentStatus.DELETING }
+        }.`when`(attachmentRepo).findForUpdate(anyString())
+        refused<ResponseStatusException> { changeByUpload(SubmissionStatus.SUBMITTED) }
+
+        // A photo not READY on remove.
+        ownedAttachment(status = AttachmentStatus.PENDING)
+        submission.status = SubmissionStatus.SUBMITTED
+        refused<ResourceNotFoundException> { remove() }
+
+        assertEquals(before, state(answer))
+        assertTrue(mockingDetails(studentAnswerRepo).invocations.isEmpty())
+    }
+
+    @Test
+    fun `the answers are loaded only after the submission is locked`() {
+        markedAnswer()
+
+        changeByUpload(SubmissionStatus.SUBMITTED)
+
+        val order = inOrder(submissionRepo, studentAnswerRepo)
+        order.verify(submissionRepo, times(2)).findForUpdate("exc_1", "usr_student")
+        order.verify(studentAnswerRepo).findBySubmissionIdInOrderedFetchQuestion(listOf("sub_1"))
     }
 
     @Test

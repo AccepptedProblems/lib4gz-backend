@@ -39,5 +39,10 @@ data class ExerciseResponse(
     // ?expand=mySubmission → caller's full submission (with answers)
     val mySubmission: SubmissionResponse? = null,
     // ?expand=submissionCount, teachers only: student submissions, drafts included, a delete would hide
-    val submissionCount: Int? = null
+    val submissionCount: Int? = null,
+    // ?expand=myMarks → counts of the caller's handed-in answers; null when the caller, as a student,
+    // has not handed this exercise in
+    val myRightCount: Int? = null,
+    val myMarkedCount: Int? = null,
+    val myCommentCount: Int? = null
 )

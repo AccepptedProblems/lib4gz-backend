@@ -8,6 +8,9 @@ import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Query
 import org.springframework.stereotype.Repository
 
+/** Whose hand-in it is and of which exercise, read without loading the entity. */
+data class SubmissionOwnerRow(val exerciseId: String, val userId: String)
+
 @Repository
 interface SubmissionRepo : JpaRepository<Submission, String> {
 
@@ -19,15 +22,32 @@ interface SubmissionRepo : JpaRepository<Submission, String> {
 
     fun existsByExercise_IdAndUser_Id(exerciseId: String, userId: String): Boolean
 
+    /** For taking [findForUpdate] with only a submission's id in hand. Hidden exercises are not left out. */
+    @Query(
+        "SELECT new com.example.lib4gz.exercise.repo.SubmissionOwnerRow(s.exercise.id, s.user.id) " +
+            "FROM Submission s WHERE s.id = :submissionId"
+    )
+    fun findOwner(submissionId: String): SubmissionOwnerRow?
+
     /**
-     * The caller's submission with its row write-locked until the transaction ends (`FOR NO KEY UPDATE`
-     * on Postgres). Photo uploads and removes take it right after the exercise's shared lock, so two of
-     * them on one submission run one after the other. Call it before anything loads this submission in the same transaction: a row
-     * already loaded is returned as it was, not re-read.
+     * The person's submission with its row write-locked until the transaction ends (`FOR NO KEY UPDATE`
+     * on Postgres). Every write to a submission's answers or photos takes it, so two of them on one
+     * submission run one after the other. Call it before anything loads this submission or one of its
+     * answers in the same transaction: a row already loaded is returned as it was, not re-read.
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT s FROM Submission s WHERE s.exercise.id = :exerciseId AND s.user.id = :userId")
     fun findForUpdate(exerciseId: String, userId: String): Submission?
+
+    /**
+     * Holds every hand-in of the exercise as [findForUpdate] holds one. An exercise that becomes multiple
+     * choice takes it: a write that began under the old type holds only its submission.
+     */
+    @Query(
+        value = "SELECT id FROM submissions WHERE exercise_id = :exerciseId ORDER BY id FOR NO KEY UPDATE",
+        nativeQuery = true
+    )
+    fun lockByExerciseId(exerciseId: String): List<String>
 
     fun findByExercise_IdAndStatus(exerciseId: String, status: SubmissionStatus): List<Submission>
 

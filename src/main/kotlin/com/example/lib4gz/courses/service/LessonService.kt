@@ -185,8 +185,10 @@ class LessonServiceImpl(
 
                 // The lesson's exercises and their questions are hidden with it. Its summary is
                 // removed by the lesson's JPA cascade.
-                questionRepo.hideByLessonId(lessonId)
-                exerciseRepo.hideByLessonId(lessonId)
+                // The exercises' rows are held before any question is written: see ExerciseRepo.
+                val exerciseIds = exerciseRepo.lockForDeleteByLessonId(lessonId)
+                questionRepo.hideByLockedExercises(exerciseIds)
+                exerciseRepo.hideLocked(exerciseIds)
                 // Photos after the exercises are hidden, never before: see SubmissionAttachmentRepo.
                 attachmentRepo.markDeletingByLessonId(lessonId)
                 lessonRepo.delete(lesson)

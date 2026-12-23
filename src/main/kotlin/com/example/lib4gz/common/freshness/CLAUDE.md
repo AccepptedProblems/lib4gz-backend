@@ -34,8 +34,9 @@ cheap question before reusing what it has cached. The read endpoint is in
 - It hooks Hibernate's own before-commit phase, not a Spring transaction synchronization.
   The class comment explains why the Spring one never fires here.
 - A write that bypasses Hibernate entities (a native or bulk JPQL update) fires no event and
-  bumps nothing. That holds for the bulk moves and deletes of attachments. Making an attachment
-  READY must stay an entity save, or the teacher's cache misses the new photo.
+  bumps nothing. That holds for the bulk moves and deletes of attachments. The marks a question's
+  key sets on answers are bulk too: the `Question` or `Exercise` write beside them carries the bump. Making
+  an attachment READY must stay an entity save, or the teacher's cache misses the new photo.
 
 ## Verify
 

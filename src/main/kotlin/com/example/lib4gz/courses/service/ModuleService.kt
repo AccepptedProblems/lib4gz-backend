@@ -138,8 +138,10 @@ class ModuleServiceImpl(
                 // The whole subtree is hidden with the module. Lessons go before the module's own
                 // @SQLDelete, so its JPA cascade finds none left to remove one by one.
                 raceQuestionRepo.hideByModuleId(moduleId)
-                questionRepo.hideByModuleId(moduleId)
-                exerciseRepo.hideByModuleId(moduleId)
+                // The exercises' rows are held before any question is written: see ExerciseRepo.
+                val exerciseIds = exerciseRepo.lockForDeleteByModuleId(moduleId)
+                questionRepo.hideByLockedExercises(exerciseIds)
+                exerciseRepo.hideLocked(exerciseIds)
                 // Photos after the exercises are hidden, never before: see SubmissionAttachmentRepo.
                 attachmentRepo.markDeletingByModuleId(moduleId)
                 lessonRepo.hideByModuleId(moduleId)

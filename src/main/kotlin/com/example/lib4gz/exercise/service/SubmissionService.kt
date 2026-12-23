@@ -5,6 +5,11 @@ import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
 import com.example.lib4gz.courses.service.EnrollmentService
+import com.example.lib4gz.exercise.model.entity.AnswerMark
+import com.example.lib4gz.exercise.model.entity.AttachmentStatus
+import com.example.lib4gz.exercise.model.entity.Exercise
+import com.example.lib4gz.exercise.model.entity.ExerciseType
+import com.example.lib4gz.exercise.model.entity.MarkSource
 import com.example.lib4gz.exercise.model.entity.StudentAnswer
 import com.example.lib4gz.exercise.model.entity.Submission
 import com.example.lib4gz.exercise.model.entity.SubmissionStatus
@@ -13,11 +18,14 @@ import com.example.lib4gz.exercise.model.payload.*
 import com.example.lib4gz.exercise.repo.ExerciseRepo
 import com.example.lib4gz.exercise.repo.QuestionRepo
 import com.example.lib4gz.exercise.repo.StudentAnswerRepo
+import com.example.lib4gz.exercise.repo.SubmissionAttachmentRepo
 import com.example.lib4gz.exercise.repo.SubmissionRepo
 import jakarta.persistence.EntityManager
+import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.web.server.ResponseStatusException
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import reactor.core.scheduler.Schedulers
@@ -38,9 +46,22 @@ interface SubmissionService {
 
     fun requestRevision(submissionId: String, teacherId: String, feedback: String?): Mono<SubmissionResponse>
 
+    /** A blank [comment] removes the answer's comment. */
     fun addTeacherComment(answerId: String, teacherId: String, comment: String): Mono<SubmissionResponse>
+
+    /**
+     * Sets the teacher's mark, or clears it when the request's is null. 409 when the answer has changed
+     * since the teacher's screen loaded it.
+     */
+    fun markAnswer(answerId: String, teacherId: String, request: MarkRequest): Mono<StudentAnswerResponse>
 }
 
+/**
+ * Every write to a submission's answers (save, hand-in, mark, comment) is one transaction in one order:
+ * read ids and the exercise, take the locks ([lockKey], then `SubmissionRepo.findForUpdate`), and only
+ * then load the answers. Hibernate writes an answer's whole row, so an answer loaded before the lock
+ * would write another person's change back to what it was.
+ */
 @Service
 @Transactional
 class SubmissionServiceImpl(
@@ -54,14 +75,15 @@ class SubmissionServiceImpl(
     private val submissionMapper: SubmissionMapper,
     private val transactionTemplate: TransactionTemplate,
     private val entityManager: EntityManager,
-    private val attachmentReader: AttachmentReader
+    private val attachmentReader: AttachmentReader,
+    private val attachmentRepo: SubmissionAttachmentRepo
 ) : SubmissionService {
 
     override fun createOrUpdateSubmission(exerciseId: String, userId: String, request: CreateSubmissionRequest): Mono<SubmissionResponse> {
         return Mono.fromCallable {
             // One transaction with a fixed number of reads. A save that collides with another on a
             // unique key fails at commit and the handler answers 409; nothing here catches it.
-            val (submission, answers) = transactionTemplate.execute {
+            val (submission, answers) = inTransaction {
                 val exercise = exerciseRepo.findById(exerciseId).orElseThrow {
                     ResourceNotFoundException("Exercise not found with id: $exerciseId")
                 }
@@ -72,6 +94,8 @@ class SubmissionServiceImpl(
                 if (!enrollmentService.isEnrolledInCourse(courseId, userId)) {
                     throw UnauthorizedException("You must be enrolled in the course to submit")
                 }
+
+                lockKey(exercise)
 
                 val user = userRepo.findById(userId).orElseThrow {
                     ResourceNotFoundException("User not found with id: $userId")
@@ -89,32 +113,35 @@ class SubmissionServiceImpl(
                 }
 
                 // New rows are persisted, not passed to a repository save: save reads each row by id first.
-                val found = submissionRepo.findByExercise_IdAndUser_Id(exerciseId, userId)
+                val found = submissionRepo.findForUpdate(exerciseId, userId)
                 val submission = found
                     ?: Submission(exercise = exercise, user = user, status = SubmissionStatus.DRAFT)
                         .also { entityManager.persist(it) }
+                // The key marks handed-in work only, so a draft's autosave does not ask.
+                if (submission.isHandedIn()) checkType(exercise)
 
                 // Its questions come in the same read. Answers to deleted questions stay out, as in every read.
                 val existing = if (found == null) emptyList()
                 else studentAnswerRepo.findBySubmissionIdInOrderedFetchQuestion(listOf(submission.id))
                 // These rows are managed: a changed text is written by the commit, with no call here.
-                existing.filter { texts.containsKey(it.question.id) && it.answer != texts[it.question.id] }
-                    .forEach { it.answer = texts[it.question.id] }
+                val changed = existing.filter {
+                    texts.containsKey(it.question.id) && isTextChange(it.answer, texts[it.question.id])
+                }
+                changed.forEach {
+                    it.answer = texts[it.question.id]
+                    it.answerChanged()
+                }
                 // Created in question-id order, so two saves creating the same answers end in 409, not a deadlock.
                 val answered = existing.map { it.question.id }.toSet()
                 val created = texts.filterKeys { it !in answered }.toSortedMap().map { (questionId, text) ->
                     StudentAnswer(question = questions.getValue(questionId), submission = submission, answer = text)
                 }
+                if (submission.isHandedIn()) (changed + created).forEach { markByKey(exercise, it) }
                 created.forEach { entityManager.persist(it) }
                 submission to (existing + created)
-            }!!
+            }
 
-            // After the commit, so a changed answer carries its new updatedAt.
-            val ordered = answers.sortedBy { it.question.orderIndex }
-            submissionMapper.toResponse(
-                submission, ordered, ordered.associate { it.question.id to it.question },
-                attachmentReader.forSubmission(submission.id)
-            )
+            responseAfterCommit(submission, answers)
         }.subscribeOn(Schedulers.boundedElastic())
     }
 
@@ -176,29 +203,40 @@ class SubmissionServiceImpl(
 
     override fun submitForReview(submissionId: String, userId: String): Mono<SubmissionResponse> {
         return Mono.fromCallable {
-            val submission = submissionRepo.findById(submissionId).orElseThrow {
-                ResourceNotFoundException("Submission not found with id: $submissionId")
-            }
+            val (submission, answers) = inTransaction {
+                val owner = submissionRepo.findOwner(submissionId)
+                    ?: throw ResourceNotFoundException("Submission not found with id: $submissionId")
 
-            // Only the owner can submit
-            if (submission.user.id != userId) {
-                throw UnauthorizedException("You can only submit your own submission")
-            }
+                // Only the owner can submit
+                if (owner.userId != userId) {
+                    throw UnauthorizedException("You can only submit your own submission")
+                }
 
-            // Refused as saving answers is: a removed member keeps an INACTIVE row and their submission.
-            // The course comes from the loaded submission: entities have no lazy proxies, so no query.
-            if (!enrollmentService.isEnrolledInCourse(submission.exercise.lesson.module.course.id, userId)) {
-                throw UnauthorizedException("You must be enrolled in the course to submit")
-            }
+                // Refused as saving answers is: a removed member keeps an INACTIVE row and their submission.
+                val exercise = visibleExercise(owner.exerciseId)
+                if (!enrollmentService.isEnrolledInCourse(exercise.lesson.module.course.id, userId)) {
+                    throw UnauthorizedException("You must be enrolled in the course to submit")
+                }
 
-            try {
+                lockKey(exercise)
+                val submission = submissionRepo.findForUpdate(exercise.id, userId)
+                    ?: throw ResourceNotFoundException("Submission not found with id: $submissionId")
+                checkType(exercise)
+                val existing = studentAnswerRepo.findBySubmissionIdInOrderedFetchQuestion(listOf(submission.id))
+                // A hand-in of photos only has no answer row, and a mark needs one.
+                val created = if (exercise.type == ExerciseType.OPEN_ANSWER && existing.isEmpty()) {
+                    questionRepo.findByExerciseIdOrderByOrderIndexAsc(exercise.id).take(1)
+                        .map { StudentAnswer(question = it, submission = submission) }
+                } else emptyList()
+                created.forEach { entityManager.persist(it) }
+
+                val answers = existing + created
+                answers.forEach { markByKey(exercise, it) }
                 submission.submit()
-            } catch (e: IllegalArgumentException) {
-                throw BadRequestException(e.message ?: "Invalid submission state")
+                submission to answers
             }
 
-            val savedSubmission = submissionRepo.save(submission)
-            buildSubmissionResponse(savedSubmission)
+            responseAfterCommit(submission, answers)
         }.subscribeOn(Schedulers.boundedElastic())
     }
 
@@ -252,22 +290,136 @@ class SubmissionServiceImpl(
 
     override fun addTeacherComment(answerId: String, teacherId: String, comment: String): Mono<SubmissionResponse> {
         return Mono.fromCallable {
-            val answer = studentAnswerRepo.findById(answerId).orElseThrow {
-                ResourceNotFoundException("Answer not found with id: $answerId")
+            val (submission, answers) = inTransaction {
+                val locked = lockForTeacher(answerId, teacherId, "Only teachers can add comments")
+                val text = comment.trim()
+                if (text.length > MAX_COMMENT_LENGTH) throw BadRequestException(COMMENT_TOO_LONG)
+                locked.answer.teacherComment = text.ifEmpty { null }
+                locked.submission to locked.answers
             }
 
-            val courseId = exerciseService.getCourseIdByExercise(answer.submission.exercise.id)
-
-            // Only teachers can add comments
-            if (!enrollmentService.isTeacherInCourse(courseId, teacherId)) {
-                throw UnauthorizedException("Only teachers can add comments")
-            }
-
-            answer.teacherComment = comment
-            studentAnswerRepo.save(answer)
-
-            buildSubmissionResponse(answer.submission)
+            responseAfterCommit(submission, answers)
         }.subscribeOn(Schedulers.boundedElastic())
+    }
+
+    override fun markAnswer(answerId: String, teacherId: String, request: MarkRequest): Mono<StudentAnswerResponse> {
+        return Mono.fromCallable {
+            val answeredAt = request.answeredAt ?: throw BadRequestException(NO_ANSWERED_AT)
+            val mark = request.mark?.let { name ->
+                AnswerMark.entries.find { it.name == name } ?: throw BadRequestException(NO_SUCH_MARK)
+            }
+            val marked = inTransaction {
+                val (submission, _, answer) = lockForTeacher(answerId, teacherId, "Only teachers can mark answers")
+                if (!submission.isHandedIn()) throw BadRequestException(NOT_HANDED_IN)
+                // Before the check for an answer: only a 409 makes the web app show the answer as it is now.
+                if (answer.answeredAt != answeredAt) throw ResponseStatusException(HttpStatus.CONFLICT, ANSWER_CHANGED)
+                if (!hasAnswer(answer)) throw BadRequestException(NOTHING_TO_MARK)
+                answer.mark = mark
+                answer.markSource = if (mark == null) null else MarkSource.TEACHER
+                answer
+            }
+
+            // After the commit, so the answer carries its new updatedAt.
+            submissionMapper.toAnswerResponse(marked, marked.question)
+        }.subscribeOn(Schedulers.boundedElastic())
+    }
+
+    private data class LockedAnswer(val submission: Submission, val answers: List<StudentAnswer>, val answer: StudentAnswer)
+
+    /** The answer, its submission and that submission's answers, loaded under the locks, for a teacher of the course. */
+    private fun lockForTeacher(answerId: String, teacherId: String, refusal: String): LockedAnswer {
+        val notFound = { ResourceNotFoundException("Answer not found with id: $answerId") }
+        val owner = studentAnswerRepo.findOwner(answerId) ?: throw notFound()
+        val exercise = visibleExercise(owner.exerciseId)
+        if (!enrollmentService.isTeacherInCourse(exercise.lesson.module.course.id, teacherId)) {
+            throw UnauthorizedException(refusal)
+        }
+        lockKey(exercise)
+        val submission = submissionRepo.findForUpdate(exercise.id, owner.userId) ?: throw notFound()
+        checkType(exercise)
+        // An answer to a deleted question is not among them.
+        val answers = studentAnswerRepo.findBySubmissionIdInOrderedFetchQuestion(listOf(submission.id))
+        return LockedAnswer(submission, answers, answers.find { it.id == answerId } ?: throw notFound())
+    }
+
+    /** Loaded before the submission, which cannot be loaded while its exercise is hidden. */
+    private fun visibleExercise(exerciseId: String): Exercise = exerciseRepo.findById(exerciseId).orElseThrow {
+        ResourceNotFoundException("Exercise not found with id: $exerciseId")
+    }
+
+    /**
+     * Holds a multiple-choice exercise's row, shared, until the transaction ends, so its key cannot
+     * change meanwhile. The first lock taken, and before the questions are read: they hold the key.
+     * Other types have no key and take no lock here.
+     */
+    private fun lockKey(exercise: Exercise) {
+        if (exercise.type == ExerciseType.MULTIPLE_CHOICE && attachmentRepo.lockVisibleExercise(exercise.id) == null) {
+            throw ResourceNotFoundException("Exercise not found with id: ${exercise.id}")
+        }
+    }
+
+    /** The exercise's type changed between the first read and the locks. [inTransaction] catches it. */
+    private class TypeChangedException : RuntimeException()
+
+    /**
+     * Runs [write] in one transaction, and once more from the start when [checkType] stopped it: the
+     * second run reads the new type and takes its locks. A type that changed again is a 409.
+     */
+    private fun <T : Any> inTransaction(write: () -> T): T {
+        repeat(2) {
+            try {
+                return transactionTemplate.execute { write() }!!
+            } catch (_: TypeChangedException) {
+                // Rolled back with nothing written.
+            }
+        }
+        throw ResponseStatusException(HttpStatus.CONFLICT, EXERCISE_CHANGED)
+    }
+
+    /**
+     * [lockKey] went by the type read before any lock. Called under the submission's lock, before its
+     * answers are loaded: from here on the type cannot become multiple choice until this transaction
+     * ends, because that change waits for the exercise's submissions. An open answer's type never changes.
+     */
+    private fun checkType(exercise: Exercise) {
+        if (exercise.type == ExerciseType.OPEN_ANSWER) return
+        val type = exerciseRepo.findType(exercise.id)
+            ?: throw ResourceNotFoundException("Exercise not found with id: ${exercise.id}")
+        if (type != exercise.type) throw TypeChangedException()
+    }
+
+    /**
+     * Marks an answer of work handed in, or being handed in, by its question's key, under [lockKey]. No key,
+     * a blank text or a teacher's mark leaves it as it is. The bulk half of the rule is `followKey`.
+     */
+    private fun markByKey(exercise: Exercise, answer: StudentAnswer) {
+        val text = answer.answer
+        if (exercise.type != ExerciseType.MULTIPLE_CHOICE || answer.markSource == MarkSource.TEACHER ||
+            text == null || AnswerText.isBlank(text)
+        ) return
+        val rightTexts = QuestionKey.rightTexts(answer.question)
+        if (rightTexts.isEmpty()) return
+        answer.mark = QuestionKey.markOf(text, rightTexts)
+        answer.markSource = MarkSource.KEY
+    }
+
+    /** From one blank to another is no change: the autosave sends a question left empty as null or "". */
+    private fun isTextChange(before: String?, after: String?): Boolean =
+        before != after && !(AnswerText.isBlank(before) && AnswerText.isBlank(after))
+
+    /** Text, or a stored photo of an open answer. Under the submission's lock, which photo changes take too. */
+    private fun hasAnswer(answer: StudentAnswer): Boolean =
+        !AnswerText.isBlank(answer.answer) ||
+            answer.submission.exercise.type == ExerciseType.OPEN_ANSWER &&
+            attachmentRepo.countBySubmission_IdAndStatusIn(answer.submission.id, listOf(AttachmentStatus.READY)) > 0
+
+    /** Call it after the commit: the commit sets the `updatedAt` of the rows it writes. */
+    private fun responseAfterCommit(submission: Submission, answers: List<StudentAnswer>): SubmissionResponse {
+        val ordered = answers.sortedBy { it.question.orderIndex }
+        return submissionMapper.toResponse(
+            submission, ordered, ordered.associate { it.question.id to it.question },
+            attachmentReader.forSubmission(submission.id)
+        )
     }
 
     private fun buildSubmissionResponse(submission: Submission): SubmissionResponse {
@@ -279,5 +431,16 @@ class SubmissionServiceImpl(
             emptyMap()
         }
         return submissionMapper.toResponse(submission, answers, questions, attachmentReader.forSubmission(submission.id))
+    }
+
+    companion object {
+        const val MAX_COMMENT_LENGTH = 5_000
+        const val COMMENT_TOO_LONG = "A comment can have up to 5,000 characters."
+        const val NO_ANSWERED_AT = "The mark did not say which answer it is for. Reload the page and try again."
+        const val NO_SUCH_MARK = "Mark an answer right or wrong."
+        const val NOT_HANDED_IN = "This work has not been handed in."
+        const val NOTHING_TO_MARK = "There is no answer to mark."
+        const val EXERCISE_CHANGED = "The teacher is changing this exercise. Try again."
+        const val ANSWER_CHANGED = "This answer changed. Here is the latest."
     }
 }

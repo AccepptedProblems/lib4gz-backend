@@ -1,6 +1,7 @@
 package com.example.lib4gz.exercise.repo
 
 import com.example.lib4gz.exercise.model.entity.Exercise
+import com.example.lib4gz.exercise.model.entity.ExerciseType
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
@@ -25,6 +26,10 @@ interface ExerciseRepo : JpaRepository<Exercise, String> {
 
     fun countByLesson_Id(lessonId: String): Long
 
+    /** The type as the database holds it now, whatever copy of the exercise the session has. Null when hidden. */
+    @Query("SELECT e.type FROM Exercise e WHERE e.id = :exerciseId")
+    fun findType(exerciseId: String): ExerciseType?
+
     @Query("SELECT e FROM Exercise e WHERE e.lesson.module.course.id = :courseId")
     fun findByCourseId(courseId: String): List<Exercise>
 
@@ -36,31 +41,51 @@ interface ExerciseRepo : JpaRepository<Exercise, String> {
     )
     fun countPerLessonByCourseIds(courseIds: Collection<String>): List<LessonCountRow>
 
-    // The hide* updates serve a parent's delete. `NOW()` is the transaction's start, the same value
-    // the parent's own `@SQLDelete` writes, so one timestamp finds the whole delete.
+    // Each delete's first write: it holds the rows of the exercises it is about to hide, and answers their ids.
+    // Whatever changes a question holds its exercise first, so a delete does too. Always in id order, so two
+    // deletes over the same exercises wait for each other instead of deadlocking. `FOR NO KEY UPDATE` is the
+    // lock the hide itself takes: it waits for `lockVisibleExercise` and `lockVisibleExerciseForUpdate`, and
+    // not for a student's first save, whose new submission only refers to the exercise.
 
-    @Modifying
+    /** Null when the exercise is already hidden, also by a delete this one waited for. */
     @Query(
-        "UPDATE exercises SET deleted_at = CAST(EXTRACT(EPOCH FROM NOW()) * 1000 AS bigint) " +
-            "WHERE lesson_id = :lessonId AND deleted_at IS NULL",
+        value = "SELECT id FROM exercises WHERE id = :exerciseId AND deleted_at IS NULL FOR NO KEY UPDATE",
         nativeQuery = true
     )
-    fun hideByLessonId(lessonId: String): Int
+    fun lockForDelete(exerciseId: String): String?
 
-    @Modifying
     @Query(
-        "UPDATE exercises SET deleted_at = CAST(EXTRACT(EPOCH FROM NOW()) * 1000 AS bigint) " +
-            "WHERE deleted_at IS NULL AND lesson_id IN (SELECT id FROM lessons WHERE module_id = :moduleId)",
+        value = "SELECT id FROM exercises WHERE lesson_id = :lessonId AND deleted_at IS NULL " +
+            "ORDER BY id FOR NO KEY UPDATE",
         nativeQuery = true
     )
-    fun hideByModuleId(moduleId: String): Int
+    fun lockForDeleteByLessonId(lessonId: String): List<String>
 
-    @Modifying
     @Query(
-        "UPDATE exercises SET deleted_at = CAST(EXTRACT(EPOCH FROM NOW()) * 1000 AS bigint) " +
-            "WHERE deleted_at IS NULL AND lesson_id IN (" +
-            "SELECT l.id FROM lessons l JOIN modules m ON l.module_id = m.id WHERE m.course_id = :courseId)",
+        value = "SELECT id FROM exercises WHERE deleted_at IS NULL " +
+            "AND lesson_id IN (SELECT id FROM lessons WHERE module_id = :moduleId) " +
+            "ORDER BY id FOR NO KEY UPDATE",
         nativeQuery = true
     )
-    fun hideByCourseId(courseId: String): Int
+    fun lockForDeleteByModuleId(moduleId: String): List<String>
+
+    @Query(
+        value = "SELECT id FROM exercises WHERE deleted_at IS NULL AND lesson_id IN (" +
+            "SELECT l.id FROM lessons l JOIN modules m ON l.module_id = m.id WHERE m.course_id = :courseId) " +
+            "ORDER BY id FOR NO KEY UPDATE",
+        nativeQuery = true
+    )
+    fun lockForDeleteByCourseId(courseId: String): List<String>
+
+    /**
+     * Hides the exercises a parent's delete holds, and no other: one created after the lock is not locked.
+     * `NOW()` is the transaction's start, the same value the parent's own `@SQLDelete` writes, so one
+     * timestamp finds the whole delete.
+     */
+    @Modifying
+    @Query(
+        "UPDATE exercises SET deleted_at = CAST(EXTRACT(EPOCH FROM NOW()) * 1000 AS bigint) WHERE id IN (:lockedIds)",
+        nativeQuery = true
+    )
+    fun hideLocked(lockedIds: Collection<String>): Int
 }

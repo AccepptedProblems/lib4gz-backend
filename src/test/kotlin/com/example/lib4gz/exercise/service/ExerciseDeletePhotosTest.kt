@@ -35,6 +35,7 @@ import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 import org.springframework.data.domain.Limit
 import java.time.Duration
@@ -82,6 +83,7 @@ class ExerciseDeletePhotosTest {
     @BeforeEach
     fun stubs() {
         `when`(exerciseRepo.findById("exc_1")).thenReturn(Optional.of(exercise))
+        `when`(exerciseRepo.lockForDelete("exc_1")).thenReturn("exc_1")
         `when`(enrollmentService.isTeacherInCourse("crs_1", "usr_t")).thenReturn(true)
         `when`(attachmentRepo.markDeletingByExerciseId("exc_1")).thenReturn(1)
         `when`(attachmentRepo.findDeleting(any(Limit::class.java) ?: Limit.of(1))).thenReturn(listOf(DeletingRow("att_1", key)))
@@ -94,6 +96,7 @@ class ExerciseDeletePhotosTest {
 
         assertEquals(listOf(listOf(key)), storage.deleted)
         val order = inOrder(questionRepo, exerciseRepo, attachmentRepo)
+        order.verify(exerciseRepo).lockForDelete("exc_1")
         order.verify(questionRepo).hideByExerciseId("exc_1")
         order.verify(exerciseRepo).delete(exercise)
         order.verify(exerciseRepo).flush()
@@ -115,9 +118,21 @@ class ExerciseDeletePhotosTest {
     }
 
     @Test
+    fun `a delete whose exercise another delete hid meanwhile succeeds and writes nothing`() {
+        `when`(exerciseRepo.lockForDelete("exc_1")).thenReturn(null)
+
+        service.deleteExercise("exc_1", "usr_t").block()  // a throw here fails the test
+
+        verifyNoInteractions(questionRepo)
+        verify(exerciseRepo, never()).delete(exercise)
+        verify(attachmentRepo, never()).markDeletingByExerciseId("exc_1")
+    }
+
+    @Test
     fun `a refused delete marks nothing and calls no storage`() {
         assertThrows(UnauthorizedException::class.java) { service.deleteExercise("exc_1", "usr_other").block() }
 
+        verify(exerciseRepo, never()).lockForDelete("exc_1")
         verify(attachmentRepo, never()).markDeletingByExerciseId("exc_1")
         assertEquals(emptyList<List<String>>(), storage.deleted)
     }

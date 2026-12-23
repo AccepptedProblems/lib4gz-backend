@@ -46,9 +46,13 @@ Generated from the controllers; there is no hand-written API document. With
   tests only for the enrollment page, enrollment Remove, the course read's pending count, the
   invite link and their routing, and the photo marks of its deletes (the page's SQL and the
   invite link's writes only in the migration check). `exercise` has tests
-  for saving answers, who may hand in, Open answer and its photos (the locks and the photo SQL
-  only in the migration check), none for other status transitions, and the lesson review read only for its photos (migration
-  check). Any other change
+  for saving answers, hand-in, a teacher's mark and comment, marks by a question's key (two writes at once
+  only in the migration check), Open answer and its photos (the locks and the photo SQL
+  only in the migration check), who receives a question's right option, none for other status transitions, the lesson submissions
+  read only for that and its photos (migration check), who may write and read a lesson review (its SQL and
+  two writes at once only in the migration check), and who may call the reviewing reads of lessons,
+  students, questions and answers, and whose marks a student's own counts are (what they count only in the
+  migration check). Any other change
   is not verified by `./gradlew test`; say so instead of reporting it checked.
 - No test sets `STORAGE_PROVIDER` or `application.storage.provider` to `r2` in a context that
   loads `application.yaml`: it imports `.env`, which holds the real R2 values. `common/storage/`
@@ -64,7 +68,7 @@ own `CLAUDE.md`, which loads when you open a file there. Read it before changing
 | --- | --- |
 | `auth/` | Accounts, sign-in, sign-up, own profile |
 | `courses/` | Courses, enrollment, modules, lessons, summaries, syllabus, progress |
-| `exercise/` | Exercises, questions, submissions, teacher review read, Open answer photos and the sweep that deletes them |
+| `exercise/` | Exercises, questions, submissions, teacher review read, a teacher's review of a student's lesson, the reviewing reads, Open answer photos and the sweep that deletes them |
 | `race/` | Lightning Kart and the course's game questions: the bank every game draws from, dealt and checked races, results, leaderboard, gold, the racer's look per course, Lucky Draw and the items a person owns |
 | `fisher/` | Tangerine Fisher, the live quiz game: a course's quizzes and their questions over REST; rooms opened, closed and read over REST, the saved rankings, and the saves a live server makes; the live server's connections and rooms (`fisher/live/`) |
 | `common/` | Ids, expand tokens, exceptions and the error body |

@@ -47,17 +47,27 @@ class ExerciseMapper {
 @Component
 class QuestionMapper {
 
-    fun toResponse(question: Question): QuestionResponse {
+    /**
+     * [forTeacher] is true only for a teacher of the course that owns the question. Anyone else gets
+     * each option's text and nothing else.
+     */
+    fun toResponse(question: Question, forTeacher: Boolean): QuestionResponse {
         return QuestionResponse(
             id = question.id,
             exerciseId = question.exerciseId,
             content = question.content,
             orderIndex = question.orderIndex,
-            meta = question.meta,
+            meta = if (forTeacher) question.meta else withoutKey(question.meta),
             visibility = question.visibility,
             createdAt = question.createdAt,
             updatedAt = question.updatedAt
         )
+    }
+
+    /** A copy: [meta] is the entity's own map, and changing it would be written to the database. */
+    private fun withoutKey(meta: Map<String, Any>): Map<String, Any> {
+        val options = meta["options"] as? List<*> ?: return meta
+        return meta + ("options" to options.map { if (it is Map<*, *>) it.filterKeys { key -> key == "text" } else it })
     }
 }
 
@@ -80,23 +90,27 @@ class SubmissionMapper {
                 avatarUrl = submission.user.avatarUrl
             ),
             status = submission.status,
-            answers = answers?.map { answer ->
-                val question = questions?.get(answer.question.id)
-                StudentAnswerResponse(
-                    id = answer.id,
-                    questionId = answer.question.id,
-                    questionContent = question?.content ?: "",
-                    answer = answer.answer,
-                    teacherComment = answer.teacherComment,
-                    createdAt = answer.createdAt,
-                    updatedAt = answer.updatedAt
-                )
-            },
+            answers = answers?.map { toAnswerResponse(it, questions?.get(it.question.id)) },
             createdAt = submission.createdAt,
             updatedAt = submission.updatedAt,
             submittedAt = submission.submittedAt,
             approvedAt = submission.approvedAt,
             attachments = attachments
+        )
+    }
+
+    fun toAnswerResponse(answer: StudentAnswer, question: Question?): StudentAnswerResponse {
+        return StudentAnswerResponse(
+            id = answer.id,
+            questionId = answer.question.id,
+            questionContent = question?.content ?: "",
+            answer = answer.answer,
+            teacherComment = answer.teacherComment,
+            createdAt = answer.createdAt,
+            updatedAt = answer.updatedAt,
+            mark = answer.mark,
+            markSource = answer.markSource,
+            answeredAt = answer.answeredAt
         )
     }
 }

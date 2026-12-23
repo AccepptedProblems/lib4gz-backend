@@ -186,8 +186,10 @@ class CourseServiceImpl(
                 fisherGameEnding.endCourse(courseId, Instant.now().toEpochMilli())
                 fisherQuestionRepo.hideByCourseId(courseId)
                 raceQuestionRepo.hideByCourseId(courseId)
-                questionRepo.hideByCourseId(courseId)
-                exerciseRepo.hideByCourseId(courseId)
+                // The exercises' rows are held before any question is written: see ExerciseRepo.
+                val exerciseIds = exerciseRepo.lockForDeleteByCourseId(courseId)
+                questionRepo.hideByLockedExercises(exerciseIds)
+                exerciseRepo.hideLocked(exerciseIds)
                 // Photos after the exercises are hidden, never before: see SubmissionAttachmentRepo.
                 attachmentRepo.markDeletingByCourseId(courseId)
                 lessonRepo.hideByCourseId(courseId)

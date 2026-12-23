@@ -46,14 +46,17 @@ Entry points: `service/EnrollmentService.kt` (who may do what), `service/Syllabu
 - A last-visited lesson that has been deleted is returned as null, so the client never
   links to a missing lesson.
 - The syllabus and the `?expand=` reads issue a fixed number of queries whatever the course
-  size. Do not add a per-module or per-lesson query inside them. New optional data goes
-  behind an `expand` token, not a new endpoint.
+  size, except the lesson read with `expand=exercises` (Gotchas of `exercise/CLAUDE.md`). Do not add a
+  per-module or per-lesson query inside them. New optional data goes behind an `expand` token, not a new
+  endpoint.
 - `compute*` in `ProgressService` and `is*InCourse` in `EnrollmentService` are blocking on
   purpose: they are called from inside other services' `Mono.fromCallable`.
 - A delete hides its whole subtree in the service, in one `transactionTemplate` block: the
   `hide*` bulk updates of every level below run before the parent's own delete, down to
   questions and the game questions of `race/`, whether the delete starts at a course, a
-  module or a lesson. A course delete also hides the quizzes of `fisher/`, ends the course's
+  module or a lesson. Before it writes a question, each takes the rows of the exercises it hides with
+  `lockForDeleteBy*` of `exercise/repo/ExerciseRepo.kt`, and hides the questions and exercises of the ids that
+  answers, not of the parent. A course delete also hides the quizzes of `fisher/`, ends the course's
   unfinished Tangerine Fisher game (`FisherGameEnding.endCourse`), then hides the quizzes'
   questions, before the game questions: the lock order `fisher/` keeps. A new child table needs the `deleted_at` column, the `@Where` filter
   and a `hide*` line in each ancestor's delete. `course_invites` is the exception: it has none of
@@ -113,9 +116,10 @@ Entry points: `service/EnrollmentService.kt` (who may do what), `service/Syllabu
 
 `./gradlew test --tests "com.example.lib4gz.courses.*"`. It covers freshness, the enrollment
 page and its routing, Remove (`service/EnrollmentServiceImplTest`), the course read's `pendingCount`, the photo marks of the three deletes
-(`service/DeletePhotosTest`), and the invite link
+and their order of writes (`service/DeletePhotosTest`), and the invite link
 (`service/InviteServiceImplTest`, `controller/InviteControllerRoutingTest`, and
 `controller/InvitePublicRoutesTest` on the real security chain). `service/EnrollmentDatabaseTest`,
 `service/InviteDatabaseTest` and `service/InviteServiceDatabaseTest` run only in the migration
-check of `src/main/resources/db/migration/CLAUDE.md`. Other enrollment, course, lesson and
+check of `src/main/resources/db/migration/CLAUDE.md`, as does `exercise/repo/DeleteLockDatabaseTest.kt`, the
+locks of the three deletes. Other enrollment, course, lesson and
 progress logic has no test.

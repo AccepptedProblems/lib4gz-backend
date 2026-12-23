@@ -95,6 +95,8 @@ class AttachmentDeleteDatabaseTest {
     @Autowired private lateinit var exerciseRepo: ExerciseRepo
     @Autowired private lateinit var submissionRepo: SubmissionRepo
     @Autowired private lateinit var attachmentRepo: SubmissionAttachmentRepo
+    @Autowired private lateinit var studentAnswerRepo: StudentAnswerRepo
+    @Autowired private lateinit var questionRepo: QuestionRepo
     @Autowired private lateinit var userRepo: UserRepo
     @Autowired private lateinit var exerciseService: ExerciseService
     @Autowired private lateinit var lessonService: LessonService
@@ -135,7 +137,7 @@ class AttachmentDeleteDatabaseTest {
                 enrollmentService.isEnrolledInCourse(courseId, userId).also { duringFirstLook() }
         }
         AttachmentServiceImpl(
-            exerciseRepo, submissionRepo, attachmentRepo, userRepo, exerciseService, enrollments, storage,
+            exerciseRepo, submissionRepo, attachmentRepo, studentAnswerRepo, questionRepo, userRepo, exerciseService, enrollments, storage,
             AttachmentMapper(storage), transactionTemplate, entityManager,
             { _, _ -> byteArrayOf(1, 2, 3) },
             scheduler
