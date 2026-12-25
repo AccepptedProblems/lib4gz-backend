@@ -4,6 +4,7 @@ import com.example.lib4gz.auth.repo.UserRepo
 import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
+import com.example.lib4gz.common.notification.NotifierService
 import com.example.lib4gz.common.paging.Cursor
 import com.example.lib4gz.common.paging.CursorPage
 import com.example.lib4gz.common.paging.PageLimit
@@ -18,6 +19,7 @@ import com.example.lib4gz.courses.model.payload.UpdateEnrollmentRequest
 import com.example.lib4gz.courses.repo.CourseRepo
 import com.example.lib4gz.courses.repo.EnrollmentKey
 import com.example.lib4gz.courses.repo.EnrollmentRepo
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
@@ -56,6 +58,9 @@ interface EnrollmentService {
     fun isTeacherInCourse(courseId: String, userId: String): Boolean
 
     fun isEnrolledInCourse(courseId: String, userId: String): Boolean
+
+    /** The creator and every ACTIVE teacher of the course, each once: who is told what happens in it. */
+    fun teacherIdsOfCourse(courseId: String): List<String>
 }
 
 @Service
@@ -65,8 +70,11 @@ class EnrollmentServiceImpl(
     private val courseRepo: CourseRepo,
     private val userRepo: UserRepo,
     private val enrollmentMapper: EnrollmentMapper,
-    private val transactionTemplate: TransactionTemplate
+    private val transactionTemplate: TransactionTemplate,
+    private val notifierService: NotifierService
 ) : EnrollmentService {
+
+    private val log = LoggerFactory.getLogger(EnrollmentServiceImpl::class.java)
 
     companion object {
         const val ASK_TO_COME_BACK = "Ask your teacher to let you back into this course."
@@ -99,6 +107,17 @@ class EnrollmentServiceImpl(
             )
 
             val savedEnrollment = enrollmentRepo.save(enrollment)
+            if (savedEnrollment.status == EnrollmentStatus.PENDING) {
+                // The request is saved: a failed lookup of the teachers must not answer an error.
+                try {
+                    notifierService.enrollmentRequested(
+                        studentId = userId, teacherIds = teacherIdsOfCourse(courseId),
+                        courseId = courseId, courseTitle = course.title
+                    )
+                } catch (e: Exception) {
+                    log.error("Telling the teachers of course {} about a join request failed", courseId, e)
+                }
+            }
             enrollmentMapper.toResponse(savedEnrollment, course.title)
         }.subscribeOn(Schedulers.boundedElastic())
     }
@@ -114,10 +133,17 @@ class EnrollmentServiceImpl(
                 throw UnauthorizedException("Only teachers can approve enrollments")
             }
 
+            val wasActive = enrollment.status == EnrollmentStatus.ACTIVE
             enrollment.status = EnrollmentStatus.ACTIVE
             enrollment.joinedAt = Instant.now().toEpochMilli()
 
             val savedEnrollment = enrollmentRepo.save(enrollment)
+            if (!wasActive) {
+                notifierService.enrollmentApproved(
+                    teacherId = teacherId, studentId = enrollment.user.id,
+                    courseId = enrollment.course.id, courseTitle = enrollment.course.title
+                )
+            }
             enrollmentMapper.toResponse(savedEnrollment, enrollment.course.title)
         }.subscribeOn(Schedulers.boundedElastic())
     }
@@ -133,9 +159,13 @@ class EnrollmentServiceImpl(
                 throw UnauthorizedException("Only teachers can reject enrollments")
             }
 
+            val wasActive = enrollment.status == EnrollmentStatus.ACTIVE
             enrollment.status = EnrollmentStatus.REJECTED
 
             val savedEnrollment = enrollmentRepo.save(enrollment)
+            if (wasActive) {
+                notifierService.enrollmentEnded(personId = enrollment.user.id, courseId = enrollment.course.id)
+            }
             enrollmentMapper.toResponse(savedEnrollment, enrollment.course.title)
         }.subscribeOn(Schedulers.boundedElastic())
     }
@@ -151,6 +181,7 @@ class EnrollmentServiceImpl(
                 throw UnauthorizedException("Only teachers can update enrollments")
             }
 
+            val wasActive = enrollment.status == EnrollmentStatus.ACTIVE
             request.role?.let { enrollment.role = it }
             request.status?.let {
                 enrollment.status = it
@@ -160,6 +191,9 @@ class EnrollmentServiceImpl(
             }
 
             val savedEnrollment = enrollmentRepo.save(enrollment)
+            if (wasActive && enrollment.status != EnrollmentStatus.ACTIVE) {
+                notifierService.enrollmentEnded(personId = enrollment.user.id, courseId = enrollment.course.id)
+            }
             enrollmentMapper.toResponse(savedEnrollment, enrollment.course.title)
         }.subscribeOn(Schedulers.boundedElastic())
     }
@@ -171,7 +205,7 @@ class EnrollmentServiceImpl(
      */
     override fun removeEnrollment(enrollmentId: String, userId: String): Mono<Void> {
         return Mono.fromCallable {
-            transactionTemplate.execute {
+            val (personId, courseId) = transactionTemplate.execute {
                 // Locked: a Join by link on the same row waits for this, and this waits for it.
                 val enrollment = enrollmentRepo.lockById(enrollmentId)
                     ?: throw ResourceNotFoundException("Enrollment not found with id: $enrollmentId")
@@ -191,7 +225,9 @@ class EnrollmentServiceImpl(
                     isSelf -> throw UnauthorizedException(ASK_TO_COME_BACK)
                     else -> throw UnauthorizedException("You can only remove your own enrollment or be a teacher")
                 }
-            }
+                enrollment.user.id to enrollment.course.id
+            }!!
+            notifierService.enrollmentEnded(personId = personId, courseId = courseId)
         }.subscribeOn(Schedulers.boundedElastic()).then()
     }
 
@@ -246,6 +282,11 @@ class EnrollmentServiceImpl(
         }
 
         return enrollmentRepo.findActiveEnrollment(courseId, userId) != null
+    }
+
+    override fun teacherIdsOfCourse(courseId: String): List<String> {
+        val course = courseRepo.findById(courseId).orElse(null) ?: return emptyList()
+        return (enrollmentRepo.findActiveTeacherIds(courseId) + course.createdBy.id).distinct()
     }
 }
 

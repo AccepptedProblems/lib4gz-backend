@@ -29,6 +29,9 @@ Entry points: `service/EnrollmentService.kt` (who may do what), `service/Syllabu
 
   The state change is an entity write with `saveAndFlush`. Approve takes any state, INACTIVE
   included, to ACTIVE. A join-code request by someone who has a row returns that row unchanged.
+- A Remove that is not refused, and a reject or an update that takes a row out of ACTIVE, call
+  `NotifierService.enrollmentEnded` after the write has committed: it deletes that person's lines of the
+  bell about the course. A course delete does not call it.
 - A PUBLIC course lets any signed-in user read the course, its syllabus and its
   last-updates. Its modules, lessons and summaries still need an ACTIVE enrollment.
 - `FreshnessService` must authorize exactly as `SyllabusService` does. If they differ,
@@ -118,7 +121,8 @@ Entry points: `service/EnrollmentService.kt` (who may do what), `service/Syllabu
 page and its routing, Remove (`service/EnrollmentServiceImplTest`), the course read's `pendingCount`, the photo marks of the three deletes
 and their order of writes (`service/DeletePhotosTest`), and the invite link
 (`service/InviteServiceImplTest`, `controller/InviteControllerRoutingTest`, and
-`controller/InvitePublicRoutesTest` on the real security chain). `service/EnrollmentDatabaseTest`,
+`controller/InvitePublicRoutesTest` on the real security chain). `EnrollmentServiceImplTest` also covers who
+is told of a join request and an approve, and which calls end an enrollment for the bell. `service/EnrollmentDatabaseTest`,
 `service/InviteDatabaseTest` and `service/InviteServiceDatabaseTest` run only in the migration
 check of `src/main/resources/db/migration/CLAUDE.md`, as does `exercise/repo/DeleteLockDatabaseTest.kt`, the
 locks of the three deletes. Other enrollment, course, lesson and

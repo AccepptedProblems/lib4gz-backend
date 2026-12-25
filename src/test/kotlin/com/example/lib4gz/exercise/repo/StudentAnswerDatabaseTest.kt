@@ -3,6 +3,7 @@ package com.example.lib4gz.exercise.repo
 import com.example.lib4gz.MigrationCheckGuard
 import com.example.lib4gz.auth.job.RefreshTokenCleanupJob
 import com.example.lib4gz.auth.job.RegistrationCleanupJob
+import com.example.lib4gz.common.notification.inbox.InboxCleanupJob
 import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import com.example.lib4gz.exercise.model.entity.StudentAnswer
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -46,6 +47,9 @@ class StudentAnswerDatabaseTest {
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob
+
+    @MockitoBean
+    private lateinit var inboxCleanupJob: InboxCleanupJob
 
     @Autowired private lateinit var studentAnswerRepo: StudentAnswerRepo
     @Autowired private lateinit var submissionRepo: SubmissionRepo

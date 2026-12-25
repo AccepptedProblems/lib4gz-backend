@@ -1,10 +1,13 @@
 package com.example.lib4gz.exercise.repo
 
+import com.example.lib4gz.common.notification.NotifierService
+import org.mockito.Mockito
 import com.example.lib4gz.MigrationCheckGuard
 import com.example.lib4gz.auth.job.RefreshTokenCleanupJob
 import com.example.lib4gz.auth.job.RegistrationCleanupJob
 import com.example.lib4gz.auth.repo.UserRepo
 import com.example.lib4gz.common.exception.ResourceNotFoundException
+import com.example.lib4gz.common.notification.inbox.InboxCleanupJob
 import com.example.lib4gz.common.storage.ObjectStorage
 import com.example.lib4gz.courses.repo.LessonRepo
 import com.example.lib4gz.courses.service.EnrollmentService
@@ -92,6 +95,9 @@ class AnswerMarkDatabaseTest {
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob
+
+    @MockitoBean
+    private lateinit var inboxCleanupJob: InboxCleanupJob
 
     @Autowired private lateinit var submissionRepo: SubmissionRepo
     @Autowired private lateinit var studentAnswerRepo: StudentAnswerRepo
@@ -269,7 +275,8 @@ class AnswerMarkDatabaseTest {
 
     private fun submissionService(tx: TransactionTemplate) = SubmissionServiceImpl(
         submissionRepo, studentAnswerRepo, exerciseRepo, questionRepo, userRepo, exerciseService, enrollmentService,
-        submissionMapper, tx, entityManager, attachmentReader, attachmentRepo
+        submissionMapper, tx, entityManager, attachmentReader, attachmentRepo,
+        Mockito.mock(NotifierService::class.java)
     )
 
     private val questionService by lazy { questionService(transactionTemplate) }

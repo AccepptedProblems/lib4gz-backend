@@ -64,7 +64,9 @@ entity and its table differ.
   `exercise/repo/StudentAnswerDatabaseTest.kt`, `exercise/repo/AttachmentDatabaseTest.kt`,
   `exercise/repo/AttachmentReadDatabaseTest.kt`, `exercise/repo/AttachmentDeleteDatabaseTest.kt`,
   `exercise/repo/AnswerMarkDatabaseTest.kt`, `exercise/repo/LessonReviewDatabaseTest.kt`,
-  `exercise/repo/ReviewReadDatabaseTest.kt` and `exercise/repo/DeleteLockDatabaseTest.kt`, which write rows, and
+  `exercise/repo/ReviewReadDatabaseTest.kt`, `exercise/repo/DeleteLockDatabaseTest.kt`,
+  `common/notification/inbox/InboxDatabaseTest.kt` and
+  `common/notification/inbox/InboxEventsDatabaseTest.kt`, which write rows, and
   `RowLevelSecurityDatabaseTest.kt`, which reads the catalog.
 - The check below proves the entities match the tables. It does not prove a changed check
   constraint: read that one by eye.

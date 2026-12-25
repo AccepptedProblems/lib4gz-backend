@@ -5,6 +5,7 @@ import com.example.lib4gz.auth.job.RefreshTokenCleanupJob
 import com.example.lib4gz.auth.job.RegistrationCleanupJob
 import com.example.lib4gz.auth.model.entity.RefreshToken
 import com.example.lib4gz.auth.repo.RefreshTokenRepo
+import com.example.lib4gz.common.notification.inbox.InboxCleanupJob
 import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -50,6 +51,9 @@ class RefreshTokenDatabaseTest {
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob
+
+    @MockitoBean
+    private lateinit var inboxCleanupJob: InboxCleanupJob
 
     @Autowired private lateinit var service: RefreshTokenService
     @Autowired private lateinit var repo: RefreshTokenRepo

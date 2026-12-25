@@ -5,6 +5,7 @@ import com.example.lib4gz.auth.job.RefreshTokenCleanupJob
 import com.example.lib4gz.auth.job.RegistrationCleanupJob
 import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
+import com.example.lib4gz.common.notification.inbox.InboxCleanupJob
 import com.example.lib4gz.courses.repo.CourseRepo
 import com.example.lib4gz.courses.service.CourseService
 import com.example.lib4gz.courses.service.EnrollmentService
@@ -89,6 +90,9 @@ class FisherDatabaseTest {
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob
+
+    @MockitoBean
+    private lateinit var inboxCleanupJob: InboxCleanupJob
 
     @Autowired private lateinit var fisherQuizService: FisherQuizService
     @Autowired private lateinit var courseService: CourseService

@@ -9,6 +9,7 @@ import com.example.lib4gz.common.config.security.JwtProvider
 import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
+import com.example.lib4gz.common.notification.inbox.InboxCleanupJob
 import com.example.lib4gz.common.paging.CursorPage
 import com.example.lib4gz.common.storage.ObjectStorage
 import com.example.lib4gz.common.utils.ExpandTokens
@@ -75,6 +76,9 @@ class ReviewReadDatabaseTest {
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob
+
+    @MockitoBean
+    private lateinit var inboxCleanupJob: InboxCleanupJob
 
     @MockitoBean
     private lateinit var storage: ObjectStorage

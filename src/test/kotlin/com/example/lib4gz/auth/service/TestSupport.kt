@@ -1,11 +1,16 @@
 package com.example.lib4gz.auth.service
 
 import com.example.lib4gz.auth.model.payload.Token
+import com.example.lib4gz.common.notification.NotifierService
 import org.mockito.ArgumentMatchers
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.TransactionStatus
+import org.springframework.transaction.support.AbstractPlatformTransactionManager
+import org.springframework.transaction.support.DefaultTransactionStatus
 import org.springframework.transaction.support.TransactionCallback
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
 
 /** Base64 HMAC key long enough for HS256; same shape as the application.yaml default. */
@@ -32,4 +37,24 @@ fun passThroughTransactionTemplate(): TransactionTemplate {
         (it.arguments[0] as TransactionCallback<*>).doInTransaction(mock(TransactionStatus::class.java))
     }
     return tx
+}
+
+/** No database, but Spring's own bookkeeping: inside it `isActualTransactionActive` is true. */
+class MarkingTransactionManager : AbstractPlatformTransactionManager() {
+    var begun = 0
+    override fun doGetTransaction(): Any = Any()
+    override fun doBegin(transaction: Any, definition: TransactionDefinition) {
+        begun++
+    }
+    override fun doCommit(status: DefaultTransactionStatus) {}
+    override fun doRollback(status: DefaultTransactionStatus) {}
+}
+
+/** A NotifierService mock that records, for each call, whether a transaction was open when it was made. */
+class RecordingNotifier {
+    val calledInTransaction = mutableListOf<Boolean>()
+    val mock: NotifierService = mock(NotifierService::class.java) {
+        calledInTransaction += TransactionSynchronizationManager.isActualTransactionActive()
+        null
+    }
 }

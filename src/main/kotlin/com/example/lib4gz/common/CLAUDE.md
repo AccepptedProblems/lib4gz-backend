@@ -28,9 +28,11 @@ Owns: what every feature module uses. `notification/`, `freshness/`, `storage/`,
 - The frontend reads the text from `errors[0].reason`, or `errors[0].message` for an
   input-format error. Keep that shape.
 - A context test (`@SpringBootTest`) must mock `RegistrationCleanupJob`,
-  `RefreshTokenCleanupJob` and `AttachmentSweepJob` with `@MockitoBean`. The real jobs sweep at
-  startup and would delete rows in whatever database `.env` names. A context with
+  `RefreshTokenCleanupJob`, `AttachmentSweepJob` and `InboxCleanupJob` with `@MockitoBean`. The real
+  jobs sweep at startup and would delete rows in whatever database `.env` names. A context with
   `application.fisher.live.enabled` true runs no scheduled job and needs no such mock.
+- A routing test that sends a real token and runs in plain `./gradlew test` also mocks
+  `CustomUserDetailService`: the token filter otherwise reads the account from the database `.env` names.
 - A new entity id is `IdGenerator.generate("<prefix>")` as the default of the `id` field,
   with one prefix per entity. Freshness resolution relies on ids being unique across
   entity types.

@@ -43,7 +43,7 @@ Generated from the controllers; there is no hand-written API document. With
 - `scripts/check-docs.sh` fails when a `CLAUDE.md` names a file that no longer exists, and
   lists folders whose code changed without their doc.
 - Tests cover `auth`, `common`, `race`, `fisher` and freshness. Besides freshness, `courses` has
-  tests only for the enrollment page, enrollment Remove, the course read's pending count, the
+  tests only for the enrollment page, enrollment Remove, who the bell tells and when it forgets, the course read's pending count, the
   invite link and their routing, and the photo marks of its deletes (the page's SQL and the
   invite link's writes only in the migration check). `exercise` has tests
   for saving answers, hand-in, a teacher's mark and comment, marks by a question's key (two writes at once
@@ -51,8 +51,9 @@ Generated from the controllers; there is no hand-written API document. With
   only in the migration check), who receives a question's right option, none for other status transitions, the lesson submissions
   read only for that and its photos (migration check), who may write and read a lesson review (its SQL and
   two writes at once only in the migration check), and who may call the reviewing reads of lessons,
-  students, questions and answers, and whose marks a student's own counts are (what they count only in the
-  migration check). Any other change
+  students, questions and answers, whose marks a student's own counts are (what they count only in the
+  migration check), and who the bell tells. The bell's SQL, its two deletes included, is covered only in
+  the migration check. Any other change
   is not verified by `./gradlew test`; say so instead of reporting it checked.
 - No test sets `STORAGE_PROVIDER` or `application.storage.provider` to `r2` in a context that
   loads `application.yaml`: it imports `.env`, which holds the real R2 values. `common/storage/`
@@ -72,7 +73,7 @@ own `CLAUDE.md`, which loads when you open a file there. Read it before changing
 | `race/` | Lightning Kart and the course's game questions: the bank every game draws from, dealt and checked races, results, leaderboard, gold, the racer's look per course, Lucky Draw and the items a person owns |
 | `fisher/` | Tangerine Fisher, the live quiz game: a course's quizzes and their questions over REST; rooms opened, closed and read over REST, the saved rankings, and the saves a live server makes; the live server's connections and rooms (`fisher/live/`) |
 | `common/` | Ids, expand tokens, exceptions and the error body |
-| `common/notification/` | Telling people things; mail providers |
+| `common/notification/` | Telling people things: mail and its providers, and the bell: its lines, announcements and the clean-up of old lines |
 | `common/freshness/` | Cache tokens bumped from entity writes |
 | `common/storage/` | Where uploaded files live: the `ObjectStorage` seam, Cloudflare R2 |
 | `common/media/` | Proving an upload is a clean photo; the new JPEG written from its pixels |

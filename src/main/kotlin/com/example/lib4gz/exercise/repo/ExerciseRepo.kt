@@ -14,6 +14,9 @@ import org.springframework.stereotype.Repository
  */
 data class LessonCountRow(val courseId: String, val lessonId: String, val count: Long)
 
+/** The titles a notice about an exercise names, and its lesson's id. */
+data class ExerciseTitlesRow(val courseTitle: String, val lessonId: String, val lessonTitle: String, val exerciseTitle: String)
+
 @Repository
 interface ExerciseRepo : JpaRepository<Exercise, String> {
 
@@ -29,6 +32,13 @@ interface ExerciseRepo : JpaRepository<Exercise, String> {
     /** The type as the database holds it now, whatever copy of the exercise the session has. Null when hidden. */
     @Query("SELECT e.type FROM Exercise e WHERE e.id = :exerciseId")
     fun findType(exerciseId: String): ExerciseType?
+
+    /** Null when the exercise is hidden. */
+    @Query(
+        "SELECT new com.example.lib4gz.exercise.repo.ExerciseTitlesRow(c.title, l.id, l.title, e.title) " +
+            "FROM Exercise e JOIN e.lesson l JOIN l.module m JOIN m.course c WHERE e.id = :exerciseId"
+    )
+    fun findTitles(exerciseId: String): ExerciseTitlesRow?
 
     @Query("SELECT e FROM Exercise e WHERE e.lesson.module.course.id = :courseId")
     fun findByCourseId(courseId: String): List<Exercise>

@@ -7,6 +7,7 @@ import com.example.lib4gz.common.config.common.PZRequestHeader
 import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
+import com.example.lib4gz.common.notification.inbox.InboxCleanupJob
 import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import com.example.lib4gz.exercise.service.LessonReviewService
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -62,6 +63,9 @@ class LessonReviewDatabaseTest {
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob
+
+    @MockitoBean
+    private lateinit var inboxCleanupJob: InboxCleanupJob
 
     @Autowired private lateinit var service: LessonReviewService
     @Autowired private lateinit var jdbc: JdbcTemplate

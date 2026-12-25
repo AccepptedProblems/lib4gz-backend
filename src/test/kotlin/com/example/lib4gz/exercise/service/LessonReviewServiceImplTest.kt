@@ -2,6 +2,8 @@ package com.example.lib4gz.exercise.service
 
 import com.example.lib4gz.auth.model.entity.User
 import com.example.lib4gz.auth.repo.UserRepo
+import com.example.lib4gz.auth.service.MarkingTransactionManager
+import com.example.lib4gz.auth.service.RecordingNotifier
 import com.example.lib4gz.auth.service.anyValue
 import com.example.lib4gz.auth.service.passThroughTransactionTemplate
 import com.example.lib4gz.common.exception.BadRequestException
@@ -11,6 +13,8 @@ import com.example.lib4gz.courses.model.entity.Course
 import com.example.lib4gz.courses.model.entity.Enrollment
 import com.example.lib4gz.courses.model.entity.EnrollmentRole
 import com.example.lib4gz.courses.model.entity.EnrollmentStatus
+import com.example.lib4gz.courses.model.entity.Lesson
+import com.example.lib4gz.courses.model.entity.Module
 import com.example.lib4gz.courses.model.mapper.EnrollmentMapper
 import com.example.lib4gz.courses.repo.CourseRepo
 import com.example.lib4gz.courses.repo.EnrollmentRepo
@@ -36,6 +40,7 @@ import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
+import org.springframework.transaction.support.TransactionTemplate
 import java.util.Optional
 
 /**
@@ -51,12 +56,14 @@ class LessonReviewServiceImplTest {
     private val userRepo = mock(UserRepo::class.java)
     private val entityManager = mock(EntityManager::class.java)
 
+    private val notifier = RecordingNotifier()
+
     private val enrollmentService = EnrollmentServiceImpl(
-        enrollmentRepo, courseRepo, userRepo, EnrollmentMapper(), passThroughTransactionTemplate()
+        enrollmentRepo, courseRepo, userRepo, EnrollmentMapper(), passThroughTransactionTemplate(), notifier.mock
     )
     private val service = LessonReviewServiceImpl(
         lessonReviewRepo, lessonRepo, enrollmentRepo, userRepo, enrollmentService,
-        LessonReviewMapper(), passThroughTransactionTemplate(), entityManager
+        LessonReviewMapper(), TransactionTemplate(MarkingTransactionManager()), entityManager, notifier.mock
     )
 
     private val creator = user("usr_creator")
@@ -298,4 +305,32 @@ class LessonReviewServiceImplTest {
     @Test
     fun `reading in an unknown lesson is not found`() =
         assertRefused<ResourceNotFoundException>("Lesson not found with id: les_x") { mine("usr_learner", "les_x") }
+
+    // Who is told
+
+    private fun lessonHasTitle() {
+        val module = Module(id = "mod_1", course = course, title = "M", orderIndex = 0)
+        `when`(lessonRepo.findById("les_1"))
+            .thenReturn(Optional.of(Lesson(id = "les_1", module = module, title = "Fractions", orderIndex = 0)))
+    }
+
+    @Test
+    fun `a written review tells the student, after the commit`() {
+        lessonHasTitle()
+
+        save("Well done.")
+
+        verify(notifier.mock).lessonReviewed("usr_teacher", "usr_learner", "crs_1", "C", "les_1", "Fractions")
+        assertEquals(listOf(false), notifier.calledInTransaction)
+    }
+
+    @Test
+    fun `a removed review tells nobody`() {
+        lessonHasTitle()
+        existing()
+
+        save("  ")
+
+        verifyNoInteractions(notifier.mock)
+    }
 }

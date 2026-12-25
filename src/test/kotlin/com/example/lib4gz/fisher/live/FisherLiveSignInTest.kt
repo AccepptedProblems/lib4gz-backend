@@ -4,6 +4,7 @@ import com.example.lib4gz.auth.job.RefreshTokenCleanupJob
 import com.example.lib4gz.auth.job.RegistrationCleanupJob
 import com.example.lib4gz.common.config.security.loader.AppSecurityConfigLoader
 import com.example.lib4gz.common.config.security.loader.SecurityConfigProperties
+import com.example.lib4gz.common.notification.inbox.InboxCleanupJob
 import com.example.lib4gz.courses.service.EnrollmentService
 import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import io.jsonwebtoken.Jwts
@@ -558,6 +559,9 @@ class FisherLiveSignInTest {
 
         @MockitoBean
         lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob
+
+        @MockitoBean
+        lateinit var inboxCleanupJob: InboxCleanupJob
 
         @LocalServerPort
         var mainPort: Int = 0

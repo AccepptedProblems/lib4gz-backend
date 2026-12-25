@@ -1,5 +1,6 @@
 package com.example.lib4gz.exercise.controller
 
+import com.example.lib4gz.common.notification.NotifierService
 import com.example.lib4gz.auth.repo.UserRepo
 import com.example.lib4gz.auth.service.passThroughTransactionTemplate
 import com.example.lib4gz.common.config.common.PZRequestHeader
@@ -100,7 +101,7 @@ class SubmissionControllerTest {
             repos[0] as SubmissionRepo, repos[1] as StudentAnswerRepo, repos[2] as ExerciseRepo, repos[3] as QuestionRepo,
             repos[4] as UserRepo, mock(ExerciseService::class.java), mock(EnrollmentService::class.java), SubmissionMapper(),
             passThroughTransactionTemplate(), mock(EntityManager::class.java), mock(AttachmentReader::class.java),
-            repos[5] as SubmissionAttachmentRepo
+            repos[5] as SubmissionAttachmentRepo, mock(NotifierService::class.java)
         )
         val realMvc = MockMvcBuilders.standaloneSetup(SubmissionController(real)).setControllerAdvice(GlobalExceptionHandler()).build()
         val started = realMvc.perform(

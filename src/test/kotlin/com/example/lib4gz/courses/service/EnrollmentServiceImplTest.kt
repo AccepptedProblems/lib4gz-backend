@@ -2,8 +2,9 @@ package com.example.lib4gz.courses.service
 
 import com.example.lib4gz.auth.model.entity.User
 import com.example.lib4gz.auth.repo.UserRepo
+import com.example.lib4gz.auth.service.MarkingTransactionManager
+import com.example.lib4gz.auth.service.RecordingNotifier
 import com.example.lib4gz.auth.service.anyValue
-import com.example.lib4gz.auth.service.passThroughTransactionTemplate
 import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
@@ -13,6 +14,8 @@ import com.example.lib4gz.courses.model.entity.Enrollment
 import com.example.lib4gz.courses.model.entity.EnrollmentRole
 import com.example.lib4gz.courses.model.entity.EnrollmentStatus
 import com.example.lib4gz.courses.model.mapper.EnrollmentMapper
+import com.example.lib4gz.courses.model.payload.EnrollmentRequest
+import com.example.lib4gz.courses.model.payload.UpdateEnrollmentRequest
 import com.example.lib4gz.courses.repo.CourseRepo
 import com.example.lib4gz.courses.repo.EnrollmentKey
 import com.example.lib4gz.courses.repo.EnrollmentRepo
@@ -23,18 +26,31 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers
+import org.mockito.Mockito.clearInvocations
+import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
+import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
+import org.mockito.Mockito.verifyNoMoreInteractions
 import org.mockito.Mockito.`when`
+import org.springframework.aop.framework.ProxyFactory
+import org.springframework.transaction.TransactionManager
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource
+import org.springframework.transaction.interceptor.TransactionInterceptor
+import org.springframework.transaction.support.TransactionTemplate
 import java.util.Optional
 
 class EnrollmentServiceImplTest {
 
     private val enrollmentRepo = mock(EnrollmentRepo::class.java)
     private val courseRepo = mock(CourseRepo::class.java)
+    private val userRepo = mock(UserRepo::class.java)
+    private val notifier = RecordingNotifier()
+    private val transactions = MarkingTransactionManager()
     private val service = EnrollmentServiceImpl(
-        enrollmentRepo, courseRepo, mock(UserRepo::class.java), EnrollmentMapper(), passThroughTransactionTemplate()
+        enrollmentRepo, courseRepo, userRepo, EnrollmentMapper(), TransactionTemplate(transactions), notifier.mock
     )
 
     private val teacher = User(id = "usr_teacher", email = "t@x.com", username = "teacher", name = "Teacher")
@@ -343,5 +359,201 @@ class EnrollmentServiceImplTest {
             service.removeEnrollment("enr_none", "usr_teacher").block()
         }
         assertEquals("Enrollment not found with id: enr_none", error.message)
+    }
+
+    // Who is told
+
+    /** `usr_student`, or [user], finds no row yet in `crs_1`, whose other active teacher is `usr_co`. */
+    private fun canJoin(user: User = student, teachers: List<String> = listOf("usr_co", "usr_teacher")) {
+        `when`(userRepo.findById(user.id)).thenReturn(Optional.of(user))
+        `when`(enrollmentRepo.save(anyValue<Enrollment>())).thenAnswer { it.arguments[0] }
+        `when`(enrollmentRepo.findActiveTeacherIds("crs_1")).thenReturn(teachers)
+    }
+
+    private fun join(user: User = student, on: EnrollmentService = service) =
+        on.requestEnrollment("crs_1", user.id, EnrollmentRequest()).block()!!
+
+    private fun pendingRow(status: EnrollmentStatus) = Enrollment(
+        id = "enr_9", course = course, user = student, role = EnrollmentRole.LEARNER, status = status
+    ).also {
+        `when`(enrollmentRepo.findById("enr_9")).thenReturn(Optional.of(it))
+        `when`(enrollmentRepo.save(anyValue<Enrollment>())).thenAnswer { saved -> saved.arguments[0] }
+    }
+
+    @Test
+    fun `a join request tells every teacher of the course once, the creator included`() {
+        canJoin()
+
+        join()
+
+        verify(notifier.mock).enrollmentRequested("usr_student", listOf("usr_co", "usr_teacher"), "crs_1", "Algebra")
+        assertEquals(listOf(false), notifier.calledInTransaction)
+    }
+
+    @Test
+    fun `the creator is among the teachers without a row of their own`() {
+        `when`(enrollmentRepo.findActiveTeacherIds("crs_1")).thenReturn(listOf("usr_co"))
+        assertEquals(listOf("usr_co", "usr_teacher"), service.teacherIdsOfCourse("crs_1"))
+        assertEquals(emptyList<String>(), service.teacherIdsOfCourse("crs_x"))
+    }
+
+    @Test
+    fun `asking again, with a row already there, tells nobody`() {
+        canJoin()
+        `when`(enrollmentRepo.findByCourse_IdAndUser_Id("crs_1", "usr_student")).thenReturn(enrollment(1, 100))
+
+        join()
+
+        verifyNoInteractions(notifier.mock)
+    }
+
+    @Test
+    fun `the creator enrolling in their own course tells nobody`() {
+        canJoin(teacher)
+
+        join(teacher)
+
+        verifyNoInteractions(notifier.mock)
+    }
+
+    @Test
+    fun `a join request still answers when the teachers cannot be looked up`() {
+        canJoin()
+        `when`(enrollmentRepo.findActiveTeacherIds("crs_1")).thenThrow(IllegalStateException("down"))
+
+        assertEquals(EnrollmentStatus.PENDING, join().status)
+
+        verifyNoInteractions(notifier.mock)
+    }
+
+    @Test
+    fun `approving a row that was not active tells its person`() {
+        for (status in EnrollmentStatus.entries - EnrollmentStatus.ACTIVE) {
+            pendingRow(status)
+            service.approveEnrollment("enr_9", "usr_teacher").block()
+        }
+
+        verify(notifier.mock, times(3)).enrollmentApproved("usr_teacher", "usr_student", "crs_1", "Algebra")
+        assertEquals(listOf(false, false, false), notifier.calledInTransaction)
+    }
+
+    @Test
+    fun `approving someone who is already in tells nobody`() {
+        pendingRow(EnrollmentStatus.ACTIVE)
+
+        service.approveEnrollment("enr_9", "usr_teacher").block()
+
+        verifyNoInteractions(notifier.mock)
+    }
+
+    @Test
+    fun `a reject of someone who is not in calls nothing`() {
+        for (status in EnrollmentStatus.entries - EnrollmentStatus.ACTIVE) {
+            pendingRow(status)
+            service.rejectEnrollment("enr_9", "usr_teacher").block()
+        }
+
+        verifyNoInteractions(notifier.mock)
+    }
+
+    // The end of an enrollment deletes the person's lines about the course.
+
+    private fun update(status: EnrollmentStatus? = null, role: EnrollmentRole? = null, on: EnrollmentService = service) =
+        on.updateEnrollment("enr_9", "usr_teacher", UpdateEnrollmentRequest(role, status)).block()
+
+    /** The row was saved, then the notifier was called once, for the student and `crs_1`, in no transaction. */
+    private fun verifyEndedAfter(save: EnrollmentRepo.() -> Unit) {
+        val order = inOrder(enrollmentRepo, notifier.mock)
+        order.verify(enrollmentRepo).save()
+        order.verify(notifier.mock).enrollmentEnded("usr_student", "crs_1")
+        verifyNoMoreInteractions(notifier.mock)
+        assertEquals(listOf(false), notifier.calledInTransaction)
+    }
+
+    private fun forgetCalls() {
+        clearInvocations(enrollmentRepo, notifier.mock)
+        notifier.calledInTransaction.clear()
+    }
+
+    @Test
+    fun `an update that takes someone out of ACTIVE ends their enrollment`() {
+        for (status in EnrollmentStatus.entries - EnrollmentStatus.ACTIVE) {
+            forgetCalls()
+            val e = pendingRow(EnrollmentStatus.ACTIVE)
+            update(status)
+            verifyEndedAfter { save(e) }
+        }
+    }
+
+    @Test
+    fun `a reject of someone who is in ends their enrollment`() {
+        val e = pendingRow(EnrollmentStatus.ACTIVE)
+        service.rejectEnrollment("enr_9", "usr_teacher").block()
+        verifyEndedAfter { save(e) }
+    }
+
+    @Test
+    fun `an update from REJECTED to PENDING calls nothing`() {
+        pendingRow(EnrollmentStatus.REJECTED)
+        update(EnrollmentStatus.PENDING)
+        verifyNoInteractions(notifier.mock)
+    }
+
+    @Test
+    fun `a role change, or an update to the state ACTIVE already, calls nothing`() {
+        pendingRow(EnrollmentStatus.ACTIVE)
+        update(role = EnrollmentRole.TEACHER)
+        update(EnrollmentStatus.ACTIVE)
+        verifyNoInteractions(notifier.mock)
+    }
+
+    @Test
+    fun `a Remove that leaves the row INACTIVE ends the enrollment, after its transaction`() {
+        recordSaves()
+        for (caller in listOf("usr_teacher", "usr_student")) {
+            forgetCalls()
+            val e = row(student, EnrollmentStatus.ACTIVE)
+            remove(caller)
+            verifyEndedAfter { saveAndFlush(e) }
+        }
+    }
+
+    @Test
+    fun `a withdrawn request ends the enrollment, after its transaction`() {
+        val e = row(student, EnrollmentStatus.PENDING)
+        remove("usr_student")
+        verifyEndedAfter { delete(e) }
+    }
+
+    @Test
+    fun `a refused Remove calls nothing`() {
+        row(student, EnrollmentStatus.REJECTED)
+        assertThrows(UnauthorizedException::class.java) { remove("usr_student") }
+        assertThrows(UnauthorizedException::class.java) { remove("usr_other") }
+        verifyNoInteractions(notifier.mock)
+    }
+
+    /** The class is `@Transactional`. That transaction ends when the method hands back its `Mono`. */
+    @Test
+    fun `through the transaction proxy the notifier is still called outside a transaction`() {
+        canJoin()
+        recordSaves()
+        val proxy = ProxyFactory(service).apply {
+            addAdvice(TransactionInterceptor(transactions as TransactionManager, AnnotationTransactionAttributeSource()))
+        }.proxy as EnrollmentService
+        pendingRow(EnrollmentStatus.PENDING)
+
+        join(on = proxy)
+        proxy.approveEnrollment("enr_9", "usr_teacher").block()
+        pendingRow(EnrollmentStatus.ACTIVE)
+        update(EnrollmentStatus.INACTIVE, on = proxy)
+        pendingRow(EnrollmentStatus.ACTIVE)
+        proxy.rejectEnrollment("enr_9", "usr_teacher").block()
+        row(student, EnrollmentStatus.ACTIVE)
+        proxy.removeEnrollment("enr_r", "usr_teacher").block()
+
+        // One for each call, and the block of Remove.
+        assertEquals(6, transactions.begun)
+        assertEquals(List(5) { false }, notifier.calledInTransaction)
     }
 }

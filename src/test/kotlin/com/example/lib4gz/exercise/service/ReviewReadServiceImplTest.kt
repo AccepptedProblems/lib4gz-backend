@@ -1,5 +1,6 @@
 package com.example.lib4gz.exercise.service
 
+import com.example.lib4gz.common.notification.NotifierService
 import com.example.lib4gz.auth.model.entity.User
 import com.example.lib4gz.auth.repo.UserRepo
 import com.example.lib4gz.auth.service.passThroughTransactionTemplate
@@ -82,7 +83,8 @@ class ReviewReadServiceImplTest {
         reviewReadRepo, courseRepo, lessonRepo, enrollmentRepo, exerciseRepo, questionRepo, submissionRepo,
         studentAnswerRepo, lessonReviewRepo, attachmentReader,
         EnrollmentServiceImpl(
-            enrollmentRepo, courseRepo, mock(UserRepo::class.java), EnrollmentMapper(), passThroughTransactionTemplate()
+            enrollmentRepo, courseRepo, mock(UserRepo::class.java), EnrollmentMapper(), passThroughTransactionTemplate(),
+            mock(NotifierService::class.java)
         ),
         QuestionMapper(), SubmissionMapper(), LessonReviewMapper(), transactionManager
     )

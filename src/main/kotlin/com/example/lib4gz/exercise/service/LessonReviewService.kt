@@ -4,6 +4,7 @@ import com.example.lib4gz.auth.repo.UserRepo
 import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
+import com.example.lib4gz.common.notification.NotifierService
 import com.example.lib4gz.courses.repo.EnrollmentRepo
 import com.example.lib4gz.courses.repo.LessonRepo
 import com.example.lib4gz.courses.service.EnrollmentService
@@ -40,7 +41,8 @@ class LessonReviewServiceImpl(
     private val enrollmentService: EnrollmentService,
     private val lessonReviewMapper: LessonReviewMapper,
     private val transactionTemplate: TransactionTemplate,
-    private val entityManager: EntityManager
+    private val entityManager: EntityManager,
+    private val notifierService: NotifierService
 ) : LessonReviewService {
 
     override fun saveReview(
@@ -52,7 +54,7 @@ class LessonReviewServiceImpl(
         return Mono.fromCallable {
             // Two first saves at once collide on the unique key at commit and the handler answers 409;
             // nothing here catches it.
-            val saved = transactionTemplate.execute {
+            val written = transactionTemplate.execute {
                 val courseId = courseIdOf(lessonId)
 
                 // Before anything about the student or the content is looked at: a caller who is not a
@@ -82,16 +84,27 @@ class LessonReviewServiceImpl(
                 val teacher = userRepo.findById(teacherId).orElseThrow {
                     ResourceNotFoundException("User not found with id: $teacherId")
                 }
+                val notice = lessonRepo.findById(lessonId).orElse(null)?.let {
+                    ReviewNotice(courseId, it.module.course.title, it.title)
+                }
                 // Locked, so a save that waited for a removal sees no row and creates one.
                 // A row already there is managed: the commit writes it, with no call here.
-                lessonReviewRepo.findForUpdate(lessonId, studentId)?.apply {
+                val review = lessonReviewRepo.findForUpdate(lessonId, studentId)?.apply {
                     this.content = text
                     writtenBy = teacher
                 } ?: LessonReview(lessonId = lessonId, user = enrollment.user, writtenBy = teacher, content = text)
                     .also { entityManager.persist(it) }
+                review to notice
+            }
+            written?.second?.let {
+                notifierService.lessonReviewed(
+                    teacherId = teacherId, studentId = studentId,
+                    courseId = it.courseId, courseTitle = it.courseTitle,
+                    lessonId = lessonId, lessonTitle = it.lessonTitle
+                )
             }
             // After the commit, so an overwritten review carries its new updatedAt.
-            saved?.let { lessonReviewMapper.toResponse(it) }
+            written?.first?.let { lessonReviewMapper.toResponse(it) }
         }.subscribeOn(Schedulers.boundedElastic())
     }
 
@@ -107,6 +120,8 @@ class LessonReviewServiceImpl(
     private fun courseIdOf(lessonId: String): String =
         lessonRepo.findCourseAuthByLessonId(lessonId)?.courseId
             ?: throw ResourceNotFoundException("Lesson not found with id: $lessonId")
+
+    private data class ReviewNotice(val courseId: String, val courseTitle: String, val lessonTitle: String)
 
     private companion object {
         const val MAX_LENGTH = 5_000

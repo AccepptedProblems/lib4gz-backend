@@ -35,6 +35,12 @@ interface EnrollmentRepo : JpaRepository<Enrollment, String>, EnrollmentPageRepo
     @Query("SELECT e FROM Enrollment e WHERE e.course.id = :courseId AND e.user.id = :userId AND e.status = 'ACTIVE'")
     fun findActiveEnrollment(courseId: String, userId: String): Enrollment?
 
+    @Query(
+        "SELECT e.user.id FROM Enrollment e " +
+            "WHERE e.course.id = :courseId AND e.role = 'TEACHER' AND e.status = 'ACTIVE'"
+    )
+    fun findActiveTeacherIds(courseId: String): List<String>
+
     fun countByCourse_IdAndStatus(courseId: String, status: EnrollmentStatus): Long
 
     /**

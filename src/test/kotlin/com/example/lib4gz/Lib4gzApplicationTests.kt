@@ -2,6 +2,7 @@ package com.example.lib4gz
 
 import com.example.lib4gz.auth.job.RefreshTokenCleanupJob
 import com.example.lib4gz.auth.job.RegistrationCleanupJob
+import com.example.lib4gz.common.notification.inbox.InboxCleanupJob
 import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import org.junit.jupiter.api.Test
 import org.springframework.boot.test.context.SpringBootTest
@@ -47,6 +48,9 @@ class Lib4gzApplicationTests {
 
 	@MockitoBean
 	private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob
+
+	@MockitoBean
+	private lateinit var inboxCleanupJob: InboxCleanupJob
 
 	@Test
 	fun contextLoads() {

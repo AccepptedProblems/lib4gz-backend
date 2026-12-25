@@ -3,6 +3,7 @@ package com.example.lib4gz.courses.service
 import com.example.lib4gz.MigrationCheckGuard
 import com.example.lib4gz.auth.job.RefreshTokenCleanupJob
 import com.example.lib4gz.auth.job.RegistrationCleanupJob
+import com.example.lib4gz.common.notification.inbox.InboxCleanupJob
 import com.example.lib4gz.common.utils.ExpandTokens
 import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import jakarta.persistence.EntityManagerFactory
@@ -46,6 +47,9 @@ class EnrollmentDatabaseTest {
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob
+
+    @MockitoBean
+    private lateinit var inboxCleanupJob: InboxCleanupJob
 
     @Autowired private lateinit var enrollmentService: EnrollmentService
     @Autowired private lateinit var courseService: CourseService

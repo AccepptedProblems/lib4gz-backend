@@ -2,8 +2,9 @@ package com.example.lib4gz.exercise.service
 
 import com.example.lib4gz.auth.model.entity.User
 import com.example.lib4gz.auth.repo.UserRepo
+import com.example.lib4gz.auth.service.MarkingTransactionManager
+import com.example.lib4gz.auth.service.RecordingNotifier
 import com.example.lib4gz.auth.service.anyValue
-import com.example.lib4gz.auth.service.passThroughTransactionTemplate
 import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
@@ -25,6 +26,7 @@ import com.example.lib4gz.exercise.model.payload.AnswerRequest
 import com.example.lib4gz.exercise.model.payload.CreateSubmissionRequest
 import com.example.lib4gz.exercise.model.payload.MarkRequest
 import com.example.lib4gz.exercise.repo.ExerciseRepo
+import com.example.lib4gz.exercise.repo.ExerciseTitlesRow
 import com.example.lib4gz.exercise.repo.QuestionRepo
 import com.example.lib4gz.exercise.repo.StudentAnswerRepo
 import com.example.lib4gz.exercise.repo.SubmissionOwnerRow
@@ -43,8 +45,15 @@ import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.mockingDetails
 import org.mockito.Mockito.never
+import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
+import org.springframework.aop.framework.ProxyFactory
+import org.springframework.transaction.TransactionManager
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource
+import org.springframework.transaction.interceptor.TransactionInterceptor
+import org.springframework.transaction.support.TransactionTemplate
 import java.util.Optional
 import org.springframework.http.HttpStatus
 import org.springframework.web.server.ResponseStatusException
@@ -79,10 +88,12 @@ class SubmissionServiceImplTest {
         override fun delete(keys: List<String>) = error("not called")
     }
 
+    private val notifier = RecordingNotifier()
+    private val transactions = MarkingTransactionManager()
     private val service = SubmissionServiceImpl(
         submissionRepo, studentAnswerRepo, exerciseRepo, questionRepo, userRepo,
-        exerciseService, enrollmentService, SubmissionMapper(), passThroughTransactionTemplate(), entityManager,
-        AttachmentReader(attachmentRepo, AttachmentMapper(storage), storage), attachmentRepo
+        exerciseService, enrollmentService, SubmissionMapper(), TransactionTemplate(transactions), entityManager,
+        AttachmentReader(attachmentRepo, AttachmentMapper(storage), storage), attachmentRepo, notifier.mock
     )
 
     private val student = User(id = "usr_student", email = "s@x.com", username = "student", name = "Student")
@@ -927,5 +938,145 @@ class SubmissionServiceImplTest {
         val listener = FreshnessEntityListener()
         val bumps = questions.map { listener.toPendingBump(StudentAnswer(question = it, submission = submission)) }.toSet()
         assertEquals(1, bumps.size)
+    }
+
+    // Who is told
+
+    private fun teachersAre(vararg ids: String) =
+        `when`(enrollmentService.teacherIdsOfCourse("crs_1")).thenReturn(ids.toList())
+
+    /** `sub_1` as approve and request-revision load it, for a teacher `usr_teacher`. */
+    private fun teacherOpens(status: SubmissionStatus = SubmissionStatus.SUBMITTED) {
+        submission.status = status
+        `when`(submissionRepo.findById("sub_1")).thenReturn(Optional.of(submission))
+        `when`(submissionRepo.save(submission)).thenReturn(submission)
+        `when`(enrollmentService.isTeacherInCourse("crs_1", "usr_teacher")).thenReturn(true)
+        `when`(exerciseRepo.findTitles("exc_1")).thenReturn(ExerciseTitlesRow("C", "les_1", "L", "E"))
+    }
+
+    /** These two write their submission through the repository, which [noRepositorySave] is not about. */
+    private fun forgetTheRowWrite() = clearInvocations(submissionRepo)
+
+    private fun approve() = service.approveSubmission("sub_1", "usr_teacher").block()!!
+
+    private fun requestRevision() = service.requestRevision("sub_1", "usr_teacher", null).block()!!
+
+    @Test
+    fun `a hand-in tells every teacher of the course, after the commit, and a resubmission does again`() {
+        handInStubs()
+        teachersAre("usr_co", "usr_teacher")
+
+        handIn()
+        handIn()
+
+        verify(notifier.mock, times(2))
+            .submissionHandedIn("usr_student", listOf("usr_co", "usr_teacher"), "crs_1", "C", "les_1", "L")
+        assertEquals(listOf(false, false), notifier.calledInTransaction)
+    }
+
+    @Test
+    fun `a hand-in still answers when the teachers cannot be looked up`() {
+        handInStubs()
+        `when`(enrollmentService.teacherIdsOfCourse("crs_1")).thenThrow(IllegalStateException("down"))
+
+        assertEquals("sub_1", handIn().id)
+
+        verifyNoInteractions(notifier.mock)
+    }
+
+    @Test
+    fun `saving a draft tells nobody`() {
+        existingAnswers(1)
+
+        save("qst_1" to "new", "qst_2" to "more")
+
+        verifyNoInteractions(notifier.mock)
+    }
+
+    @Test
+    fun `an approve tells the student`() {
+        teacherOpens()
+
+        approve()
+
+        verify(notifier.mock)
+            .submissionApproved("usr_teacher", "usr_student", "sub_1", "crs_1", "C", "les_1", "L", "E")
+        assertEquals(listOf(false), notifier.calledInTransaction)
+        forgetTheRowWrite()
+    }
+
+    @Test
+    fun `a request for revision tells the student`() {
+        teacherOpens()
+
+        requestRevision()
+
+        verify(notifier.mock)
+            .revisionRequested("usr_teacher", "usr_student", "sub_1", "crs_1", "C", "les_1", "L", "E")
+        assertEquals(listOf(false), notifier.calledInTransaction)
+        forgetTheRowWrite()
+    }
+
+    @Test
+    fun `a refused approve or revision tells nobody`() {
+        teacherOpens(SubmissionStatus.DRAFT)
+
+        assertThrows(BadRequestException::class.java) { approve() }
+        assertThrows(BadRequestException::class.java) { requestRevision() }
+
+        verifyNoInteractions(notifier.mock)
+    }
+
+    @Test
+    fun `a comment tells the student, after the commit`() {
+        teacherFinds()
+
+        comment("Look again")
+
+        verify(notifier.mock).answersReviewed("usr_teacher", "usr_student", "crs_1", "C", "les_1", "L")
+        assertEquals(listOf(false), notifier.calledInTransaction)
+    }
+
+    @Test
+    fun `an empty comment tells nobody`() {
+        teacherFinds()
+
+        comment(" \n ")
+
+        verifyNoInteractions(notifier.mock)
+    }
+
+    @Test
+    fun `a mark tells the student, after the commit`() {
+        teacherFinds()
+
+        mark(AnswerMark.WRONG)
+
+        verify(notifier.mock).answersReviewed("usr_teacher", "usr_student", "crs_1", "C", "les_1", "L")
+        assertEquals(listOf(false), notifier.calledInTransaction)
+    }
+
+    @Test
+    fun `a cleared mark tells nobody`() {
+        teacherFinds()
+
+        mark(null)
+
+        verifyNoInteractions(notifier.mock)
+    }
+
+    /** The class is `@Transactional`. That transaction ends when the method hands back its `Mono`. */
+    @Test
+    fun `through the transaction proxy the notifier is still called outside a transaction`() {
+        teacherOpens()
+        val proxy = ProxyFactory(service).apply {
+            addAdvice(TransactionInterceptor(transactions as TransactionManager, AnnotationTransactionAttributeSource()))
+        }.proxy as SubmissionService
+
+        proxy.approveSubmission("sub_1", "usr_teacher").block()
+
+        assertEquals(1, transactions.begun)
+        assertEquals(listOf(false), notifier.calledInTransaction)
+        forgetTheRowWrite()
     }
 }

@@ -4,6 +4,7 @@ import com.example.lib4gz.auth.repo.UserRepo
 import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
+import com.example.lib4gz.common.notification.NotifierService
 import com.example.lib4gz.courses.service.EnrollmentService
 import com.example.lib4gz.exercise.model.entity.AnswerMark
 import com.example.lib4gz.exercise.model.entity.AttachmentStatus
@@ -21,6 +22,7 @@ import com.example.lib4gz.exercise.repo.StudentAnswerRepo
 import com.example.lib4gz.exercise.repo.SubmissionAttachmentRepo
 import com.example.lib4gz.exercise.repo.SubmissionRepo
 import jakarta.persistence.EntityManager
+import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -76,8 +78,11 @@ class SubmissionServiceImpl(
     private val transactionTemplate: TransactionTemplate,
     private val entityManager: EntityManager,
     private val attachmentReader: AttachmentReader,
-    private val attachmentRepo: SubmissionAttachmentRepo
+    private val attachmentRepo: SubmissionAttachmentRepo,
+    private val notifierService: NotifierService
 ) : SubmissionService {
+
+    private val log = LoggerFactory.getLogger(SubmissionServiceImpl::class.java)
 
     override fun createOrUpdateSubmission(exerciseId: String, userId: String, request: CreateSubmissionRequest): Mono<SubmissionResponse> {
         return Mono.fromCallable {
@@ -203,7 +208,7 @@ class SubmissionServiceImpl(
 
     override fun submitForReview(submissionId: String, userId: String): Mono<SubmissionResponse> {
         return Mono.fromCallable {
-            val (submission, answers) = inTransaction {
+            val (submission, answers, work) = inTransaction {
                 val owner = submissionRepo.findOwner(submissionId)
                     ?: throw ResourceNotFoundException("Submission not found with id: $submissionId")
 
@@ -233,7 +238,18 @@ class SubmissionServiceImpl(
                 val answers = existing + created
                 answers.forEach { markByKey(exercise, it) }
                 submission.submit()
-                submission to answers
+                Triple(submission, answers, workOf(exercise, userId))
+            }
+
+            // The hand-in has committed: a failed lookup of the teachers must not answer an error.
+            try {
+                notifierService.submissionHandedIn(
+                    studentId = work.studentId, teacherIds = enrollmentService.teacherIdsOfCourse(work.courseId),
+                    courseId = work.courseId, courseTitle = work.courseTitle,
+                    lessonId = work.lessonId, lessonTitle = work.lessonTitle
+                )
+            } catch (e: Exception) {
+                log.error("Telling the teachers of course {} about a hand-in failed", work.courseId, e)
             }
 
             responseAfterCommit(submission, answers)
@@ -252,6 +268,7 @@ class SubmissionServiceImpl(
             if (!enrollmentService.isTeacherInCourse(courseId, teacherId)) {
                 throw UnauthorizedException("Only teachers can approve submissions")
             }
+            val titles = exerciseRepo.findTitles(submission.exercise.id)
 
             try {
                 submission.approve()
@@ -260,6 +277,13 @@ class SubmissionServiceImpl(
             }
 
             val savedSubmission = submissionRepo.save(submission)
+            if (titles != null) {
+                notifierService.submissionApproved(
+                    teacherId = teacherId, studentId = submission.user.id, submissionId = submissionId,
+                    courseId = courseId, courseTitle = titles.courseTitle,
+                    lessonId = titles.lessonId, lessonTitle = titles.lessonTitle, exerciseTitle = titles.exerciseTitle
+                )
+            }
             buildSubmissionResponse(savedSubmission)
         }.subscribeOn(Schedulers.boundedElastic())
     }
@@ -276,6 +300,7 @@ class SubmissionServiceImpl(
             if (!enrollmentService.isTeacherInCourse(courseId, teacherId)) {
                 throw UnauthorizedException("Only teachers can request revisions")
             }
+            val titles = exerciseRepo.findTitles(submission.exercise.id)
 
             try {
                 submission.requestRevision()
@@ -284,21 +309,30 @@ class SubmissionServiceImpl(
             }
 
             val savedSubmission = submissionRepo.save(submission)
+            if (titles != null) {
+                notifierService.revisionRequested(
+                    teacherId = teacherId, studentId = submission.user.id, submissionId = submissionId,
+                    courseId = courseId, courseTitle = titles.courseTitle,
+                    lessonId = titles.lessonId, lessonTitle = titles.lessonTitle, exerciseTitle = titles.exerciseTitle
+                )
+            }
             buildSubmissionResponse(savedSubmission)
         }.subscribeOn(Schedulers.boundedElastic())
     }
 
     override fun addTeacherComment(answerId: String, teacherId: String, comment: String): Mono<SubmissionResponse> {
         return Mono.fromCallable {
-            val (submission, answers) = inTransaction {
+            val (locked, text) = inTransaction {
                 val locked = lockForTeacher(answerId, teacherId, "Only teachers can add comments")
                 val text = comment.trim()
                 if (text.length > MAX_COMMENT_LENGTH) throw BadRequestException(COMMENT_TOO_LONG)
                 locked.answer.teacherComment = text.ifEmpty { null }
-                locked.submission to locked.answers
+                locked to text
             }
 
-            responseAfterCommit(submission, answers)
+            if (text.isNotEmpty()) tellReviewed(teacherId, locked.work)
+
+            responseAfterCommit(locked.submission, locked.answers)
         }.subscribeOn(Schedulers.boundedElastic())
     }
 
@@ -308,23 +342,45 @@ class SubmissionServiceImpl(
             val mark = request.mark?.let { name ->
                 AnswerMark.entries.find { it.name == name } ?: throw BadRequestException(NO_SUCH_MARK)
             }
-            val marked = inTransaction {
-                val (submission, _, answer) = lockForTeacher(answerId, teacherId, "Only teachers can mark answers")
+            val (marked, work) = inTransaction {
+                val (submission, _, answer, work) = lockForTeacher(answerId, teacherId, "Only teachers can mark answers")
                 if (!submission.isHandedIn()) throw BadRequestException(NOT_HANDED_IN)
                 // Before the check for an answer: only a 409 makes the web app show the answer as it is now.
                 if (answer.answeredAt != answeredAt) throw ResponseStatusException(HttpStatus.CONFLICT, ANSWER_CHANGED)
                 if (!hasAnswer(answer)) throw BadRequestException(NOTHING_TO_MARK)
                 answer.mark = mark
                 answer.markSource = if (mark == null) null else MarkSource.TEACHER
-                answer
+                answer to work
             }
+
+            if (mark != null) tellReviewed(teacherId, work)
 
             // After the commit, so the answer carries its new updatedAt.
             submissionMapper.toAnswerResponse(marked, marked.question)
         }.subscribeOn(Schedulers.boundedElastic())
     }
 
-    private data class LockedAnswer(val submission: Submission, val answers: List<StudentAnswer>, val answer: StudentAnswer)
+    /** Whose work in which lesson, as plain values: what a notice names, read inside the transaction. */
+    private data class StudentWork(
+        val studentId: String, val courseId: String, val courseTitle: String, val lessonId: String, val lessonTitle: String
+    )
+
+    private fun workOf(exercise: Exercise, studentId: String): StudentWork {
+        val lesson = exercise.lesson
+        val course = lesson.module.course
+        return StudentWork(studentId, course.id, course.title, lesson.id, lesson.title)
+    }
+
+    /** Call it after the commit. */
+    private fun tellReviewed(teacherId: String, work: StudentWork) = notifierService.answersReviewed(
+        teacherId = teacherId, studentId = work.studentId,
+        courseId = work.courseId, courseTitle = work.courseTitle,
+        lessonId = work.lessonId, lessonTitle = work.lessonTitle
+    )
+
+    private data class LockedAnswer(
+        val submission: Submission, val answers: List<StudentAnswer>, val answer: StudentAnswer, val work: StudentWork
+    )
 
     /** The answer, its submission and that submission's answers, loaded under the locks, for a teacher of the course. */
     private fun lockForTeacher(answerId: String, teacherId: String, refusal: String): LockedAnswer {
@@ -339,7 +395,8 @@ class SubmissionServiceImpl(
         checkType(exercise)
         // An answer to a deleted question is not among them.
         val answers = studentAnswerRepo.findBySubmissionIdInOrderedFetchQuestion(listOf(submission.id))
-        return LockedAnswer(submission, answers, answers.find { it.id == answerId } ?: throw notFound())
+        val answer = answers.find { it.id == answerId } ?: throw notFound()
+        return LockedAnswer(submission, answers, answer, workOf(exercise, owner.userId))
     }
 
     /** Loaded before the submission, which cannot be loaded while its exercise is hidden. */

@@ -3,6 +3,7 @@ package com.example.lib4gz.courses.service
 import com.example.lib4gz.MigrationCheckGuard
 import com.example.lib4gz.auth.job.RefreshTokenCleanupJob
 import com.example.lib4gz.auth.job.RegistrationCleanupJob
+import com.example.lib4gz.common.notification.inbox.InboxCleanupJob
 import com.example.lib4gz.common.utils.IdGenerator
 import com.example.lib4gz.courses.model.entity.CourseInvite
 import com.example.lib4gz.courses.repo.CourseInviteRepo
@@ -47,6 +48,9 @@ class InviteDatabaseTest {
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob
+
+    @MockitoBean
+    private lateinit var inboxCleanupJob: InboxCleanupJob
 
     @MockitoBean
     private lateinit var attachmentSweepJob: AttachmentSweepJob

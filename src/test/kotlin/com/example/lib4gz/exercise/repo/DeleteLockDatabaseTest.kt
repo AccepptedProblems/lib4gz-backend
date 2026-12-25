@@ -4,6 +4,7 @@ import com.example.lib4gz.MigrationCheckGuard
 import com.example.lib4gz.auth.job.RefreshTokenCleanupJob
 import com.example.lib4gz.auth.job.RegistrationCleanupJob
 import com.example.lib4gz.common.exception.ResourceNotFoundException
+import com.example.lib4gz.common.notification.inbox.InboxCleanupJob
 import com.example.lib4gz.courses.service.CourseService
 import com.example.lib4gz.courses.service.LessonService
 import com.example.lib4gz.courses.service.ModuleService
@@ -113,6 +114,9 @@ class DeleteLockDatabaseTest {
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob
+
+    @MockitoBean
+    private lateinit var inboxCleanupJob: InboxCleanupJob
 
     @Autowired private lateinit var transactions: HoldingTransactionTemplate
     @Autowired private lateinit var exerciseService: ExerciseService

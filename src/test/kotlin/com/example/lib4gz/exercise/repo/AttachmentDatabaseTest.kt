@@ -6,6 +6,7 @@ import com.example.lib4gz.auth.job.RegistrationCleanupJob
 import com.example.lib4gz.auth.repo.UserRepo
 import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
+import com.example.lib4gz.common.notification.inbox.InboxCleanupJob
 import com.example.lib4gz.common.storage.ObjectStorage
 import com.example.lib4gz.courses.service.EnrollmentService
 import com.example.lib4gz.exercise.job.AttachmentSweepJob
@@ -67,6 +68,9 @@ class AttachmentDatabaseTest {
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob
+
+    @MockitoBean
+    private lateinit var inboxCleanupJob: InboxCleanupJob
 
     @Autowired private lateinit var exerciseRepo: com.example.lib4gz.exercise.repo.ExerciseRepo
     @Autowired private lateinit var submissionRepo: SubmissionRepo

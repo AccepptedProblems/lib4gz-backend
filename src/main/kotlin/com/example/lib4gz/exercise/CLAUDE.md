@@ -253,7 +253,8 @@ transitions live on `Submission`), `service/LessonSubmissionsService.kt`.
 - `./gradlew test --tests "com.example.lib4gz.exercise.*"`.
 - `exercise/service/SubmissionServiceImplTest.kt` covers saving answers with mocked
   repositories and entity manager: calls on them, what is persisted and in what order, and the
-  refusals; and hand-in, marks, the key's marks and comments. It counts calls, not SQL. Which question's
+  refusals; and hand-in, marks, the key's marks and comments, and who is told of a hand-in, approve,
+  request-revision, mark and comment. It counts calls, not SQL. Which question's
   marks a change of questions or type sets again is in `ExerciseServiceImplTest`.
 - A new database case for a query that picks by a parent or a person needs a second parent under the same
   grandparent, a second person, and a person enrolled in two courses.
@@ -271,8 +272,8 @@ transitions live on `Submission`), `service/LessonSubmissionsService.kt`.
 - `exercise/repo/DeleteLockDatabaseTest.kt` runs only in the migration check: each of the four deletes crossing
   a write of questions, a rename, a hand-in, a first save and another delete, what each delete locks and hides,
   and 60 unheld crossings of a save and a delete with no deadlock.
-- Approve and request-revision have no test. The lesson submissions read is tested only for its photos, in the migration check, and for who receives a question's right option.
-- The lesson review: `LessonReviewServiceImplTest` (who may write and read, each refusal) and
+- Approve and request-revision are tested only for who is told and for the refusal of a draft. The lesson submissions read is tested only for its photos, in the migration check, and for who receives a question's right option.
+- The lesson review: `LessonReviewServiceImplTest` (who may write and read, each refusal, who is told) and
   `LessonReviewControllerTest` run in plain `./gradlew test`. `LessonReviewDatabaseTest` runs only in
   the migration check: its queries, two writes at once, and the 401 with no token.
 - The reviewing reads: `ReviewReadServiceImplTest` (each kind of caller on each read, the refusals, the

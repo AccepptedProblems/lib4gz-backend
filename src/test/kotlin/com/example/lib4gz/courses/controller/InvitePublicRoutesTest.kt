@@ -3,6 +3,7 @@ package com.example.lib4gz.courses.controller
 import com.example.lib4gz.auth.job.RefreshTokenCleanupJob
 import com.example.lib4gz.auth.job.RegistrationCleanupJob
 import com.example.lib4gz.common.config.common.PZRequestHeader
+import com.example.lib4gz.common.notification.inbox.InboxCleanupJob
 import com.example.lib4gz.courses.model.payload.InvitePreviewResponse
 import com.example.lib4gz.courses.service.InviteService
 import com.example.lib4gz.exercise.job.AttachmentSweepJob
@@ -42,6 +43,9 @@ class InvitePublicRoutesTest {
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob
+
+    @MockitoBean
+    private lateinit var inboxCleanupJob: InboxCleanupJob
 
     @MockitoBean
     private lateinit var attachmentSweepJob: AttachmentSweepJob
