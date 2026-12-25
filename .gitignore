@@ -49,3 +49,6 @@ out/
 
 ### Tangerine Fisher load test: npm install in scripts/fisher ###
 scripts/fisher/node_modules/
+
+# macOS Finder view settings
+.DS_Store
