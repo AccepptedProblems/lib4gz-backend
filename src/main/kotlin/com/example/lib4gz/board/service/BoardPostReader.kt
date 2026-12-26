@@ -1,7 +1,7 @@
 package com.example.lib4gz.board.service
 
 import com.example.lib4gz.board.model.entity.BoardEmoji
-import com.example.lib4gz.board.model.entity.BoardNote
+import com.example.lib4gz.board.model.entity.BoardNoteText
 import com.example.lib4gz.board.model.mapper.BoardMapper
 import com.example.lib4gz.board.model.payload.BoardCommentResponse
 import com.example.lib4gz.board.model.payload.BoardNoteResponse
@@ -16,9 +16,9 @@ import com.example.lib4gz.board.repo.BoardReactionRepo
 import org.springframework.stereotype.Component
 
 /**
- * A note or comments with all that is shown under them, for a caller [BoardAccess] let in. Blocking, and
+ * Notes or comments with all that is shown under them, for a caller [BoardAccess] let in. Blocking, and
  * called inside the caller's transaction. One statement each for the pictures, the reactions and the
- * people tagged, for any number of comments.
+ * people tagged, and for the faces of notes, for any number of notes or comments.
  *
  * A person tagged keeps their name here after they leave the course: only a write asks who is a member.
  * One whose user row is gone is left out, and the web app shows their tag as typed.
@@ -33,31 +33,43 @@ class BoardPostReader(
     private val boardMapper: BoardMapper
 ) {
 
-    fun note(note: BoardNote, member: BoardMember): BoardNoteResponse {
-        // The query writes what the session holds first, so it reads the note as this transaction left it.
-        val face = boardMapper.toFace(boardNoteRepo.findFace(note.id) ?: throw BoardAccess.removed())
-        val tagged = BoardText.mentionedIds(note.content)
-        return boardMapper.toResponse(
-            face, note, findPeople(tagged).of(tagged), boardPictures.of(listOf(note.id))[note.id].orEmpty(),
-            findReactions(listOf(note.id), member)[note.id].orEmpty(),
-            member.userId, member.isTeacher
-        )
+    fun note(note: BoardNoteText, caller: BoardCaller): BoardNoteResponse =
+        notes(listOf(note), caller).singleOrNull() ?: throw BoardAccess.removed()
+
+    /** In the order given. A note deleted since it was loaded is left out. */
+    fun notes(notes: List<BoardNoteText>, caller: BoardCaller): List<BoardNoteResponse> {
+        if (notes.isEmpty()) return emptyList()
+        val ids = notes.map { it.id }
+        // The query writes what the session holds first, so it reads the notes as this transaction left them.
+        val faces = boardNoteRepo.findFacesOf(ids).associateBy { it.id }
+        val tagged = notes.associate { it.id to BoardText.mentionedIds(it.content) }
+        val people = findPeople(tagged.values.flatMapTo(mutableSetOf()) { it })
+        val pictures = boardPictures.of(ids)
+        val reactions = findReactions(ids, caller)
+        return notes.mapNotNull { note ->
+            faces[note.id]?.let { face ->
+                boardMapper.toResponse(
+                    boardMapper.toFace(face), note, people.of(tagged.getValue(note.id)), pictures[note.id].orEmpty(),
+                    reactions[note.id].orEmpty(), caller.userId, caller.isTeacher
+                )
+            }
+        }
     }
 
-    fun comment(commentId: String, member: BoardMember): BoardCommentResponse =
-        comments(listOf(boardCommentRepo.findRow(commentId) ?: throw BoardAccess.removed()), member).single()
+    fun comment(commentId: String, caller: BoardCaller): BoardCommentResponse =
+        comments(listOf(boardCommentRepo.findRow(commentId) ?: throw BoardAccess.removed()), caller).single()
 
-    fun comments(rows: List<BoardCommentRow>, member: BoardMember): List<BoardCommentResponse> {
+    fun comments(rows: List<BoardCommentRow>, caller: BoardCaller): List<BoardCommentResponse> {
         val shown = rows.map { row ->
             val excerpt = row.replyContent?.let(BoardText::excerpt)
             Shown(row, excerpt, BoardText.mentionedIds(row.content) + BoardText.mentionedIds(excerpt.orEmpty()))
         }
         val people = findPeople(shown.flatMapTo(mutableSetOf()) { it.tagged })
         val pictures = boardPictures.of(rows.map { it.id })
-        val reactions = findReactions(rows.map { it.id }, member)
+        val reactions = findReactions(rows.map { it.id }, caller)
         return shown.map { (row, excerpt, tagged) ->
             boardMapper.toResponse(
-                row, excerpt, people.of(tagged), pictures[row.id].orEmpty(), reactions[row.id].orEmpty(), member.userId, member.isTeacher
+                row, excerpt, people.of(tagged), pictures[row.id].orEmpty(), reactions[row.id].orEmpty(), caller.userId, caller.isTeacher
             )
         }
     }
@@ -70,9 +82,9 @@ class BoardPostReader(
         if (ids.isEmpty()) emptyMap() else boardPeopleRepo.findPeople(ids).map(boardMapper::toPerson).associateBy { it.id }
 
     /** By target, each emoji somebody chose in the order of `BoardEmoji`. */
-    private fun findReactions(targetIds: List<String>, member: BoardMember): Map<String, List<BoardReactionSummary>> {
+    private fun findReactions(targetIds: List<String>, caller: BoardCaller): Map<String, List<BoardReactionSummary>> {
         if (targetIds.isEmpty()) return emptyMap()
-        return boardReactionRepo.summarize(targetIds, member.userId, SHOWN_PEOPLE)
+        return boardReactionRepo.summarize(targetIds, caller.userId, SHOWN_PEOPLE)
             .groupBy { it[0] as String }
             .mapValues { (_, ofTarget) ->
                 ofTarget.groupBy { BoardEmoji.valueOf(it[1] as String) }.toSortedMap().map { (emoji, rows) ->

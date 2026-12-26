@@ -7,8 +7,22 @@ import com.example.lib4gz.common.exception.UnauthorizedException
 import com.example.lib4gz.courses.service.EnrollmentService
 import org.springframework.stereotype.Component
 
+/** Whom a read answers: what a note or a comment shows depends on these two. */
+interface BoardCaller {
+    val userId: String
+    val isTeacher: Boolean
+}
+
 /** A caller who may use the board of [lessonId]. */
-data class BoardMember(val userId: String, val lessonId: String, val courseId: String, val isTeacher: Boolean)
+data class BoardMember(
+    override val userId: String,
+    val lessonId: String,
+    val courseId: String,
+    override val isTeacher: Boolean
+) : BoardCaller
+
+/** A caller who may read every board of a course. */
+data class CourseBoardsMember(override val userId: String, override val isTeacher: Boolean) : BoardCaller
 
 /**
  * Who may use a board: a teacher or an ACTIVE member of its course, while the lesson, its module and its
@@ -31,6 +45,15 @@ class BoardAccess(
     /** [ofLesson] for the board whose note the comment lies under. The comment may be gone by now. */
     fun ofLessonOfComment(commentId: String, userId: String): BoardMember =
         ofPlace(boardNoteRepo.findVisiblePlaceOfComment(commentId), userId)
+
+    /** The same rule for all the boards of a course at once, for a read. */
+    fun ofCourse(courseId: String, userId: String): CourseBoardsMember {
+        // A hidden course has no members, so only a refusal has to ask which of the two it is.
+        if (!enrollmentService.isEnrolledInCourse(courseId, userId)) {
+            throw if (boardNoteRepo.isCourseVisible(courseId)) UnauthorizedException(MEMBERS_ONLY) else removed()
+        }
+        return CourseBoardsMember(userId, enrollmentService.isTeacherInCourse(courseId, userId))
+    }
 
     /** For a write to the notes: holds the lesson's row until the transaction ends. Load no note of the board before it. */
     fun lockLesson(lessonId: String, userId: String): BoardMember =

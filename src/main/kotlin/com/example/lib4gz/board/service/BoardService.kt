@@ -3,6 +3,7 @@ package com.example.lib4gz.board.service
 import com.example.lib4gz.auth.repo.UserRepo
 import com.example.lib4gz.board.model.entity.BoardNote
 import com.example.lib4gz.board.model.mapper.BoardMapper
+import com.example.lib4gz.board.model.payload.BoardCourseNoteResponse
 import com.example.lib4gz.board.model.payload.BoardNoteFace
 import com.example.lib4gz.board.model.payload.BoardNoteResponse
 import com.example.lib4gz.board.model.payload.BoardPerson
@@ -17,7 +18,10 @@ import com.example.lib4gz.board.repo.BoardSpot
 import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
+import com.example.lib4gz.common.paging.Cursor
+import com.example.lib4gz.common.paging.CursorPage
 import com.example.lib4gz.common.paging.PageLimit
+import com.example.lib4gz.common.paging.cursorPageOf
 import jakarta.persistence.EntityManager
 import org.springframework.data.domain.Limit
 import org.springframework.http.HttpStatus
@@ -35,6 +39,9 @@ interface BoardService {
     fun pinNote(lessonId: String, userId: String, request: PinNoteRequest): Mono<BoardNoteResponse>
 
     fun getNote(noteId: String, userId: String): Mono<BoardNoteResponse>
+
+    /** The notes of every board of a course, newest first. [limit] and [cursor] are the raw query text. */
+    fun pageCourseNotes(courseId: String, userId: String, limit: String?, cursor: String?): Mono<CursorPage<BoardCourseNoteResponse>>
 
     /** The author only. */
     fun editNote(noteId: String, userId: String, request: EditNoteRequest): Mono<BoardNoteResponse>
@@ -114,6 +121,23 @@ class BoardServiceImpl(
         boardPostReader.note(findNote(noteId), member)
     }
 
+    override fun pageCourseNotes(
+        courseId: String,
+        userId: String,
+        limit: String?,
+        cursor: String?
+    ): Mono<CursorPage<BoardCourseNoteResponse>> = inTransaction {
+        val member = boardAccess.ofCourse(courseId, userId)
+        val size = PageLimit.of(limit, COURSE_NOTES_PAGE)
+        val after = Cursor.decode(cursor, 2)
+        val rows = if (after == null) boardNoteRepo.findNewestOfCourse(courseId, Limit.of(size + 1))
+        else boardNoteRepo.findOlderOfCourse(courseId, Cursor.long(after[0]), after[1], Limit.of(size + 1))
+        val page = cursorPageOf(rows, size, { Cursor.encode(it.createdAt, it.id) }) { it }
+        val titles = page.items.associate { it.id to it.lessonTitle }
+        val notes = boardPostReader.notes(page.items, member)
+        CursorPage(notes.map { BoardCourseNoteResponse(it, titles.getValue(it.id)) }, page.nextCursor)
+    }
+
     override fun editNote(noteId: String, userId: String, request: EditNoteRequest): Mono<BoardNoteResponse> = inTransactionThenTell {
         val member = boardAccess.lockLessonOfNote(noteId, userId)
         val note = findNote(noteId)
@@ -175,6 +199,9 @@ class BoardServiceImpl(
     }
 
     companion object {
+        /** Notes of a course in a call without `limit`. */
+        const val COURSE_NOTES_PAGE = 10
+
         const val SPOT_TAKEN = "Someone just pinned a note here. Pick another spot."
         const val BOARD_FULL = "This board is full."
         const val OFF_BOARD = "A note must lie fully on the board."

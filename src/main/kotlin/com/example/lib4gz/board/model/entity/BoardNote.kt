@@ -6,6 +6,18 @@ import jakarta.persistence.*
 import org.hibernate.annotations.DynamicUpdate
 import java.time.Instant
 
+/** What an opened note shows beside its face, whether it comes from the entity or from a row of a page. */
+interface BoardNoteText {
+    val id: String
+    val lessonId: String
+
+    /** The author's markdown as typed. */
+    val content: String
+
+    /** Epoch ms of the last edit; null is never. A move is not an edit. */
+    val editedAt: Long?
+}
+
 /**
  * A note pinned on a lesson's board. Hard-deleted; the database removes what hangs off it.
  * An update writes only the columns it changed, so a move never writes an old text back.
@@ -17,10 +29,10 @@ import java.time.Instant
 class BoardNote(
     @Id
     @Column(length = 50)
-    val id: String = IdGenerator.generate("bnt"),
+    override val id: String = IdGenerator.generate("bnt"),
 
     @Column(name = "lesson_id", nullable = false, updatable = false, length = 50)
-    val lessonId: String,
+    override val lessonId: String,
 
     @Column(name = "course_id", nullable = false, updatable = false, length = 50)
     val courseId: String,
@@ -44,20 +56,18 @@ class BoardNote(
     @Column(nullable = false, length = 20)
     var color: BoardColor,
 
-    /** The author's markdown as typed. */
     @Column(nullable = false, columnDefinition = "TEXT")
-    var content: String,
+    override var content: String,
 
-    /** Epoch ms of the last edit; null is never. A move is not an edit. */
     @Column(name = "edited_at")
-    var editedAt: Long? = null,
+    override var editedAt: Long? = null,
 
     @Column(name = "created_at", nullable = false, updatable = false)
     val createdAt: Long = Instant.now().toEpochMilli(),
 
     @Column(name = "updated_at", nullable = false)
     var updatedAt: Long = Instant.now().toEpochMilli()
-) {
+) : BoardNoteText {
     @PreUpdate
     fun preUpdate() {
         updatedAt = Instant.now().toEpochMilli()

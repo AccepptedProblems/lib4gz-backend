@@ -1,6 +1,6 @@
 package com.example.lib4gz.board.model.mapper
 
-import com.example.lib4gz.board.model.entity.BoardNote
+import com.example.lib4gz.board.model.entity.BoardNoteText
 import com.example.lib4gz.board.model.payload.BoardCommentResponse
 import com.example.lib4gz.board.model.payload.BoardNoteFace
 import com.example.lib4gz.board.model.payload.BoardNoteResponse
@@ -31,7 +31,7 @@ class BoardMapper {
     /** The flags are the caller's: the author edits and moves, the author or a teacher deletes. */
     fun toResponse(
         face: BoardNoteFace,
-        note: BoardNote,
+        note: BoardNoteText,
         mentions: List<BoardPerson>,
         attachments: List<AttachmentResponse>,
         reactions: List<BoardReactionSummary>,

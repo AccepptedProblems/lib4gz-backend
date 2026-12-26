@@ -7,6 +7,7 @@ import com.example.lib4gz.auth.job.RegistrationCleanupJob
 import com.example.lib4gz.board.job.BoardAttachmentSweepJob
 import com.example.lib4gz.board.model.entity.BoardColor
 import com.example.lib4gz.board.model.payload.AddCommentRequest
+import com.example.lib4gz.board.model.payload.BoardNoteResponse
 import com.example.lib4gz.board.model.payload.BoardPerson
 import com.example.lib4gz.board.model.payload.EditCommentRequest
 import com.example.lib4gz.board.model.payload.EditNoteRequest
@@ -21,6 +22,7 @@ import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
 import com.example.lib4gz.common.notification.inbox.InboxCleanupJob
+import com.example.lib4gz.common.paging.Cursor
 import com.example.lib4gz.common.utils.ExpandTokens
 import com.example.lib4gz.courses.service.CourseService
 import com.example.lib4gz.courses.service.LessonService
@@ -190,6 +192,23 @@ class BoardDatabaseTest {
 
         fun page(note: String, limit: Int? = null, cursor: String? = null, by: String = learners[0]) =
             comments.pageComments(note, by, limit?.toString(), cursor).block(WAIT)!!
+
+        /** The notes of the whole course. */
+        fun feed(limit: Int? = null, cursor: String? = null, by: String = learners[0]) =
+            board.pageCourseNotes("crs_$tag", by, limit?.toString(), cursor).block(WAIT)!!
+
+        /** A second module with one lesson. Answers the lesson. */
+        fun addModule(): String {
+            jdbc.update(
+                "INSERT INTO modules (id, course_id, title, order_index, created_at, updated_at) VALUES (?, ?, 'M2', 1, 1, 1)",
+                "mod_2$tag", "crs_$tag"
+            )
+            jdbc.update(
+                "INSERT INTO lessons (id, module_id, title, order_index, created_at, updated_at) VALUES (?, ?, 'L3', 0, 1, 1)",
+                "les_c$tag", "mod_2$tag"
+            )
+            return "les_c$tag"
+        }
 
         /** On a note or on a comment, by the prefix of its id. */
         fun react(target: String, emoji: String = "LIKE", by: String = learners[0]) {
@@ -1010,7 +1029,7 @@ class BoardDatabaseTest {
         room.react(pinned.id)
         room.react(comment.id)
         val reply = room.comment(pinned.id, "yes", replyTo = comment.id)
-        for (answer in listOf(pinned, moved, read, comment, reply, room.open(pinned.id), room.page(pinned.id), room.people())) {
+        for (answer in listOf(pinned, moved, read, comment, reply, room.open(pinned.id), room.page(pinned.id), room.feed(), room.people())) {
             val text = json.writeValueAsString(answer)
             assertFalse(text.contains("email") || text.contains("@school.test"), text)
         }
@@ -1193,6 +1212,175 @@ class BoardDatabaseTest {
             assertEquals(ofFull, ofSmall)
             println("board statements: page $ofFull, note $ofNote")
             assertTrue(ofFull <= 10 && ofNote <= 10, "page $ofFull, note $ofNote")
+        } finally {
+            stats.isStatisticsEnabled = false
+        }
+    }
+
+    // The notes of a whole course
+
+    private fun assertMembersOnly(end: Result<Any?>) = assertTrue(end.exceptionOrNull() is UnauthorizedException, "$end")
+
+    @Test
+    fun `the course's notes are for its teachers and active students alone`() {
+        val room = Room()
+        val (author, active, pending, inactive, rejected) = room.learners
+        val teaching = room.learners[5]
+        listOf(pending to "PENDING", inactive to "INACTIVE", rejected to "REJECTED").forEach { (id, status) -> setStatus(id, status) }
+        jdbc.update("UPDATE enrollments SET role = 'TEACHER' WHERE id = ?", "enr_$teaching")
+        val note = room.pin(0, author)
+        fun flags(by: String) = room.feed(by = by).items.single().note.let { listOf(it.canEdit, it.canDelete, it.canMove) }
+        assertEquals(listOf(true, true, true), flags(author))
+        assertEquals(listOf(false, false, false), flags(active))
+        for (by in listOf(room.teacher, teaching)) assertEquals(listOf(false, true, false), flags(by))
+        val other = Room()
+        for (by in listOf(pending, inactive, rejected, other.learners[0], other.teacher, "usr_none")) {
+            assertMembersOnly(runCatching { room.feed(by = by) })
+        }
+        for (by in listOf(room.teacher, author)) assertRemoved(runCatching { board.pageCourseNotes("crs_none", by, null, null).block(WAIT) })
+        assertEquals(listOf(note), room.feed().items.map { it.note.id })
+    }
+
+    @Test
+    fun `the course's notes run newest first over its lessons, each as it opens, and none of another course`() {
+        val room = Room()
+        val (a, b) = room.learners
+        Room().pin(0)
+        assertEquals(emptyList<Any>(), room.feed().items)
+        jdbc.update("UPDATE lessons SET title = 'Other' WHERE id = ?", room.otherLesson)
+        val picture = room.upload()
+        val pictured = room.pinWith(listOf(picture))
+        val elsewhere = room.pin(0, b, room.otherLesson)
+        val last = room.pin(1, b)
+        listOf(pictured, elsewhere, last).forEachIndexed { n, id -> jdbc.update("UPDATE board_notes SET created_at = ? WHERE id = ?", n, id) }
+        room.comment(pictured, by = b)
+        room.react(pictured, "SAD", b)
+        room.react(pictured, "LIKE", a)
+        room.edit(elsewhere, "<@${room.teacher}> **Hi**", b)
+
+        val page = room.feed()
+        assertEquals(listOf(last to "L", elsewhere to "Other", pictured to "L"), page.items.map { it.note.id to it.lessonTitle })
+        assertEquals(null, page.nextCursor)
+        for (by in listOf(a, b, room.teacher)) for (item in room.feed(by = by).items) {
+            // A picture's link is signed anew by each read.
+            fun plain(note: BoardNoteResponse) = note.copy(attachments = note.attachments.map { it.copy(url = "", urlExpiresAt = 0) })
+            assertEquals(plain(room.open(item.note.id, by)), plain(item.note))
+        }
+        assertEquals(listOf(picture), page.items.last().note.attachments.map { it.id })
+        assertEquals(listOf(2, 1), page.items.last().note.let { listOf(it.reactionCount, it.commentCount) })
+        assertEquals(listOf("Name ${room.teacher}"), page.items[1].note.mentions.map { it.name })
+
+        // Neither an edit, a comment nor a move lifts a note.
+        room.move(pictured, 1000, 750)
+        assertEquals(page.items.map { it.note.id }, room.feed().items.map { it.note.id })
+    }
+
+    @Test
+    fun `pages of the course's notes have no repeat and no gap while notes of one moment come and go`() {
+        val room = Room()
+        val all = (0..11).map { room.pin(it, room.teacher, if (it % 2 == 0) room.lesson else room.otherLesson) }
+        // Four share each moment: the id decides among them, over both lessons.
+        all.forEachIndexed { n, id -> jdbc.update("UPDATE board_notes SET created_at = ? WHERE id = ?", n / 4, id) }
+        val expected = jdbc.queryForList(
+            "SELECT id FROM board_notes WHERE course_id = ? ORDER BY created_at DESC, id DESC", String::class.java, "crs_${room.tag}"
+        )
+        fun ids(limit: Int?, cursor: String? = null) = room.feed(limit, cursor).items.map { it.note.id }
+        assertEquals(expected.take(10), ids(null))
+        assertEquals(expected.drop(10), ids(null, room.feed().nextCursor))
+        assertEquals(expected, ids(12))
+        assertEquals(null, room.feed(12).nextCursor)
+        for (size in 1..11) {
+            val seen = mutableListOf<String>()
+            var cursor: String? = null
+            do {
+                val page = room.feed(size, cursor)
+                seen += page.items.map { it.note.id }
+                cursor = page.nextCursor
+            } while (cursor != null)
+            assertEquals(expected, seen, "$size")
+        }
+
+        val first = room.feed(5)
+        // The note the cursor was cut from, one before it and one after it go; a new one comes.
+        listOf(expected[4], expected[0], expected[6]).forEach { room.delete(it, room.teacher) }
+        val late = room.pin(20, room.teacher)
+        assertEquals(listOf(5, 7, 8, 9, 10).map(expected::get), ids(5, first.nextCursor))
+        assertEquals(late, ids(null).first())
+    }
+
+    /** Only the row named is hidden, as an old or partial delete could leave it. */
+    @Test
+    fun `the course's notes leave out a hidden lesson and a hidden module, and a hidden course is removed`() {
+        val room = Room()
+        val hidden = room.pin(0)
+        val beside = room.pin(0, on = room.otherLesson)
+        val apart = room.pin(0, on = room.addModule())
+        fun ids() = room.feed().items.map { it.note.id }.toSet()
+        assertEquals(setOf(hidden, beside, apart), ids())
+        fun hide(table: String, id: String, at: Int?) = jdbc.update("UPDATE $table SET deleted_at = ? WHERE id = ?", at, id)
+        hide("lessons", room.lesson, 1)
+        assertEquals(setOf(beside, apart), ids())
+        hide("lessons", room.lesson, null)
+        hide("modules", "mod_${room.tag}", 1)
+        assertEquals(setOf(apart), ids())
+        hide("courses", "crs_${room.tag}", 1)
+        for (by in listOf(room.teacher, room.learners[0], Room().teacher)) assertRemoved(runCatching { room.feed(by = by) })
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["lesson", "module", "course"])
+    fun `the course's notes after a real delete of a lesson, a module or the course`(kind: String) {
+        val room = Room()
+        room.pin(0)
+        val beside = room.pin(0, on = room.otherLesson)
+        val apart = room.pin(0, on = room.addModule())
+        room.deleteParent(kind)
+        val left = mapOf("lesson" to setOf(beside, apart), "module" to setOf(apart))[kind]
+        if (left == null) assertRemoved(runCatching { room.feed() })
+        else assertEquals(left, room.feed().items.map { it.note.id }.toSet())
+    }
+
+    @Test
+    fun `a broken cursor of the course's notes is a bad request`() {
+        val room = Room()
+        room.pin(0)
+        for (cursor in listOf("abc", "%%%", Cursor.encode(1), Cursor.encode("x", "bnt_1"), Cursor.encode(1, "bnt_\u0000"))) {
+            assertTrue(runCatching { room.feed(cursor = cursor) }.exceptionOrNull() is BadRequestException, cursor)
+        }
+    }
+
+    @Test
+    fun `10 notes of the course cost the same statements as one`() {
+        val room = Room()
+        val notes = room.learners.take(11).mapIndexed { n, by -> room.pin(n, by, if (n % 2 == 0) room.lesson else room.otherLesson) }
+        notes.forEachIndexed { n, note ->
+            room.edit(note, "<@${room.learners[n + 1]}> <@${room.teacher}>", room.learners[n])
+            room.comment(note)
+            room.react(note, "LIKE", room.learners[n + 2])
+            room.react(note, "LOVE", room.learners[n + 3])
+        }
+        jdbc.update(
+            "INSERT INTO board_attachments (id, uploader_id, lesson_id, note_id, status, object_key, content_type, size_bytes, created_at, updated_at) " +
+                "SELECT 'bat_' || n || t.id, t.author_id, t.lesson_id, t.id, 'READY', 'board/' || n || t.id, 'image/jpeg', 1, n, n " +
+                "FROM board_notes t, generate_series(1, 2) n WHERE t.course_id = ?",
+            "crs_${room.tag}"
+        )
+        val stats = entityManagerFactory.unwrap(SessionFactory::class.java).statistics
+        fun <T> counted(call: () -> T): Pair<T, Long> {
+            stats.clear()
+            return call() to stats.prepareStatementCount
+        }
+        stats.isStatisticsEnabled = true
+        try {
+            val (one, ofOne) = counted { room.feed(1) }
+            val (ten, ofTen) = counted { room.feed() }
+            val (_, ofNext) = counted { room.feed(cursor = ten.nextCursor) }
+            assertEquals(listOf(1, 10), listOf(one.items.size, ten.items.size))
+            assertTrue(ten.items.all { (note, _) -> note.mentions.size == 2 && note.attachments.size == 2 && note.reactions.size == 2 && note.commentCount == 1 })
+            println("board statements: course's notes $ofOne for 1, $ofTen for 10, $ofNext for the page after")
+            assertEquals(ofOne, ofTen)
+            assertEquals(ofOne, ofNext)
+            assertTrue(ofTen <= 10, "$ofTen")
         } finally {
             stats.isStatisticsEnabled = false
         }

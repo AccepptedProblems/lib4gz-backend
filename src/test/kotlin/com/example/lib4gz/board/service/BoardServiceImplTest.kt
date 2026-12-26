@@ -18,6 +18,7 @@ import com.example.lib4gz.board.model.payload.MoveNoteRequest
 import com.example.lib4gz.board.model.payload.PinNoteRequest
 import com.example.lib4gz.board.repo.BoardAttachmentRepo
 import com.example.lib4gz.board.repo.BoardCommentRepo
+import com.example.lib4gz.board.repo.BoardCourseNoteRow
 import com.example.lib4gz.board.repo.BoardFaceRow
 import com.example.lib4gz.board.repo.BoardNoteRepo
 import com.example.lib4gz.board.repo.BoardNoticeTitles
@@ -30,6 +31,7 @@ import com.example.lib4gz.board.repo.BoardSpot
 import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
+import com.example.lib4gz.common.paging.Cursor
 import com.example.lib4gz.courses.model.entity.Course
 import com.example.lib4gz.courses.model.entity.Enrollment
 import com.example.lib4gz.courses.model.entity.EnrollmentRole
@@ -57,6 +59,7 @@ import org.mockito.Mockito.mockingDetails
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
+import org.springframework.data.domain.Limit
 import org.springframework.http.HttpStatus
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
@@ -138,6 +141,11 @@ class BoardServiceImplTest {
             find(call.arguments[0])?.let { BoardNoticeTitles("Course", "Lesson", it.author.id) }
         }
         `when`(boardNoteRepo.findFaces("les_1")).thenAnswer { notes.map(::row) }
+        `when`(boardNoteRepo.findFacesOf(anyValue())).thenAnswer { call -> notes.filter { it.id in (call.arguments[0] as Collection<*>) }.map(::row) }
+        `when`(boardNoteRepo.isCourseVisible("crs_1")).thenReturn(true)
+        `when`(boardNoteRepo.findNewestOfCourse(anyString(), anyValue())).thenAnswer { call ->
+            notes.reversed().take((call.arguments[1] as Limit).max()).map { BoardCourseNoteRow(it.id, it.lessonId, "Lesson", it.content, it.editedAt, it.createdAt) }
+        }
         `when`(boardNoteRepo.findFace(anyString())).thenAnswer { find(it.arguments[0])?.let(::row) }
         `when`(boardPeopleRepo.findPeople(anyValue())).thenAnswer { call ->
             (call.arguments[0] as Collection<*>).map { BoardPersonRow("$it", "Name $it", "$it", null) }
@@ -487,11 +495,63 @@ class BoardServiceImplTest {
         assertEquals(listOf(3, 4), board.notes[0].let { listOf(it.reactionCount, it.commentCount) })
     }
 
+    private fun feed(by: String, limit: String? = null, cursor: String? = null) =
+        service.pageCourseNotes("crs_1", by, limit, cursor).block()!!
+
+    @Test
+    fun `a member reads the course's notes, newest first, with what each may do`() {
+        val old = put(0, learner).also { it.content = "Hi <@usr_teacher>" }
+        val new = put(1, classmate)
+        val page = feed(learner.id)
+        assertEquals(listOf(new.id, old.id), page.items.map { it.note.id })
+        assertEquals(listOf("Lesson", "Lesson"), page.items.map { it.lessonTitle })
+        assertEquals(service.getNote(old.id, learner.id).block(), page.items[1].note)
+        assertEquals(null, page.nextCursor)
+        fun flags(by: String) = feed(by).items.map { listOf(it.note.canEdit, it.note.canDelete, it.note.canMove) }
+        assertEquals(listOf(listOf(false, false, false), listOf(true, true, true)), flags(learner.id))
+        for (id in listOf(teacher.id, creator.id)) assertEquals(List(2) { listOf(false, true, false) }, flags(id))
+    }
+
+    @Test
+    fun `a page of the course's notes is 10 without a limit, and names the next only when there is one`() {
+        repeat(10) { put(it, classmate) }
+        assertEquals(listOf(10, null), feed(learner.id).let { listOf(it.items.size, it.nextCursor) })
+        put(10, classmate)
+        for (limit in listOf(null, "", "ten")) {
+            assertEquals(listOf(10, true), feed(learner.id, limit).let { listOf(it.items.size, it.nextCursor != null) })
+        }
+        assertEquals(11, feed(learner.id, "11").items.size)
+    }
+
+    @Test
+    fun `a note deleted while its page is read is left out`() {
+        val note = put(0, learner)
+        val gone = put(1, classmate)
+        doAnswer { listOf(row(note)) }.`when`(boardNoteRepo).findFacesOf(anyValue())
+        assertEquals(listOf(note.id), feed(learner.id).items.map { it.note.id }, gone.id)
+    }
+
+    @Test
+    fun `a broken cursor of the course's notes is a bad request`() {
+        for (cursor in listOf("abc", "%%%", Cursor.encode(1), Cursor.encode("x", "bnt_1"), Cursor.encode(1, "bnt_\u0000"))) {
+            assertThrows(BadRequestException::class.java) { feed(learner.id, cursor = cursor) }
+        }
+    }
+
+    @Test
+    fun `the notes of a hidden or missing course answer removed`() {
+        assertRemoved { service.pageCourseNotes("crs_none", learner.id, null, null).block() }
+        `when`(courseRepo.findById("crs_1")).thenReturn(Optional.empty())
+        `when`(boardNoteRepo.isCourseVisible("crs_1")).thenReturn(false)
+        for (id in listOf(learner.id, creator.id, "usr_stranger")) assertRemoved { feed(id) }
+    }
+
     @Test
     fun `someone who is not a member is refused on every call, their own old note included`() {
         val stranger = user("usr_stranger")
         val own = put(0, stranger)
         assertRefused { service.getBoard("les_1", stranger.id).block() }
+        assertRefused { feed(stranger.id) }
         assertRefused { pinAt(1000, 750, stranger.id) }
         assertRefused { moveTo(own, 1000, 750, stranger.id) }
         assertRefused { service.deleteNote(own.id, stranger.id).block() }

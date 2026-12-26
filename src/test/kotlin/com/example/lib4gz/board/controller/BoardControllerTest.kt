@@ -4,6 +4,7 @@ import com.example.lib4gz.board.model.entity.BoardColor
 import com.example.lib4gz.board.model.entity.BoardEmoji
 import com.example.lib4gz.board.model.payload.AddCommentRequest
 import com.example.lib4gz.board.model.payload.BoardCommentResponse
+import com.example.lib4gz.board.model.payload.BoardCourseNoteResponse
 import com.example.lib4gz.board.model.payload.BoardNoteFace
 import com.example.lib4gz.board.model.payload.BoardNoteResponse
 import com.example.lib4gz.board.model.payload.BoardPerson
@@ -20,6 +21,7 @@ import com.example.lib4gz.board.service.BoardReactionService
 import com.example.lib4gz.board.service.BoardService
 import com.example.lib4gz.common.config.common.PZRequestHeader
 import com.example.lib4gz.common.config.error.GlobalExceptionHandler
+import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
 import com.example.lib4gz.common.paging.CursorPage
@@ -159,6 +161,33 @@ class BoardControllerTest {
         verifyNoInteractions(service, comments, reactions)
     }
 
+    @Test
+    fun `the notes of a course are paged, each with its lesson's title`() {
+        `when`(service.pageCourseNotes("crs_1", "usr_1", "7", "abc"))
+            .thenReturn(Mono.just(CursorPage(listOf(BoardCourseNoteResponse(note, "Lesson")), "next")))
+        answer(get("/v1/courses/crs_1/board-notes?limit=7&cursor=abc")).andExpect(status().isOk).andExpect(
+            content().json(
+                """{"items":[{"note":{"id":"bnt_1","x":120,"y":1380,"tilt":-3.7,"color":"GREEN",
+                "author":{"id":"usr_1","name":"An","avatarUrl":null},"reactionCount":0,"commentCount":0,"createdAt":5,
+                "lessonId":"les_1","content":"Hi","mentions":[],"attachments":[],"reactions":[],"editedAt":null,
+                "canEdit":true,"canDelete":true,"canMove":true},"lessonTitle":"Lesson"}],"nextCursor":"next"}""",
+                JsonCompareMode.STRICT
+            )
+        )
+
+        `when`(service.pageCourseNotes("crs_1", "usr_1", null, null)).thenReturn(Mono.just(CursorPage(emptyList(), null)))
+        answer(get("/v1/courses/crs_1/board-notes")).andExpect(status().isOk)
+            .andExpect(content().json("""{"items":[],"nextCursor":null}""", JsonCompareMode.STRICT))
+    }
+
+    @Test
+    fun `the notes of a course answer 404 when it is gone, 403 to a stranger and 400 to a broken cursor`() {
+        for ((error, code) in listOf(ResourceNotFoundException("This was removed.") to 404, UnauthorizedException("No.") to 403, BadRequestException("Bad.") to 400)) {
+            `when`(service.pageCourseNotes("crs_1", "usr_1", null, null)).thenReturn(Mono.error(error))
+            answer(get("/v1/courses/crs_1/board-notes")).andExpect(status().`is`(code))
+        }
+    }
+
     private val comment = BoardCommentResponse(
         "bcm_2", "bnt_1", person, "Hi", listOf(person), emptyList(),
         listOf(BoardReactionSummary(BoardEmoji.LIKE, 21, true, listOf(person))),
@@ -261,7 +290,7 @@ class BoardControllerTest {
         assertTrue(
             seen.map { it.simpleName }.containsAll(
                 listOf(
-                    "BoardResponse", "BoardNoteFace", "BoardNoteResponse", "BoardCommentResponse", "BoardQuote",
+                    "BoardResponse", "BoardNoteFace", "BoardNoteResponse", "BoardCourseNoteResponse", "BoardCommentResponse", "BoardQuote",
                     "BoardReactionSummary", "BoardPerson", "CursorPage", "AttachmentResponse"
                 )
             ), "$seen"

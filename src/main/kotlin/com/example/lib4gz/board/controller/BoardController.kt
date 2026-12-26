@@ -2,6 +2,7 @@ package com.example.lib4gz.board.controller
 
 import com.example.lib4gz.board.model.payload.AddCommentRequest
 import com.example.lib4gz.board.model.payload.BoardCommentResponse
+import com.example.lib4gz.board.model.payload.BoardCourseNoteResponse
 import com.example.lib4gz.board.model.payload.BoardNoteFace
 import com.example.lib4gz.board.model.payload.BoardNoteResponse
 import com.example.lib4gz.board.model.payload.BoardPerson
@@ -22,7 +23,7 @@ import org.springframework.web.bind.annotation.*
 import org.springframework.web.multipart.MultipartFile
 import reactor.core.publisher.Mono
 
-/** The whiteboard of a lesson. Every call is for a teacher or an ACTIVE member of the lesson's course. */
+/** The whiteboard of a lesson. Every call is for a teacher or an ACTIVE member of its course. */
 @RestController
 @RequestMapping("/v1")
 class BoardController(
@@ -57,6 +58,17 @@ class BoardController(
         @RequestHeader(PZRequestHeader.USER_ID) userId: String
     ): Mono<BoardNoteResponse> {
         return boardService.getNote(noteId, userId)
+    }
+
+    /** The notes of all the course's boards a page at a time, newest first. A missing or non-numeric `limit` gives 10. */
+    @GetMapping("/courses/{courseId}/board-notes")
+    fun pageCourseNotes(
+        @PathVariable courseId: String,
+        @RequestParam(required = false) limit: String?,
+        @RequestParam(required = false) cursor: String?,
+        @RequestHeader(PZRequestHeader.USER_ID) userId: String
+    ): Mono<CursorPage<BoardCourseNoteResponse>> {
+        return boardService.pageCourseNotes(courseId, userId, limit, cursor)
     }
 
     /** The author only. */

@@ -2,6 +2,8 @@ package com.example.lib4gz.board.repo
 
 import com.example.lib4gz.board.model.entity.BoardColor
 import com.example.lib4gz.board.model.entity.BoardNote
+import com.example.lib4gz.board.model.entity.BoardNoteText
+import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
@@ -18,6 +20,16 @@ interface BoardPlace {
 
 /** What a line of the bell about a note names, and who wrote the note. */
 data class BoardNoticeTitles(val courseTitle: String, val lessonTitle: String, val noteAuthorId: String)
+
+/** One note of a course. It holds no entity: a [BoardNote] loads its author with a statement of its own. */
+data class BoardCourseNoteRow(
+    override val id: String,
+    override val lessonId: String,
+    val lessonTitle: String,
+    override val content: String,
+    override val editedAt: Long?,
+    val createdAt: Long
+) : BoardNoteText
 
 /** What the board shows of one note. It reads the author's columns one by one: never the email. */
 data class BoardFaceRow(
@@ -49,6 +61,14 @@ private const val FACE =
         "(SELECT COUNT(r) FROM BoardReaction r WHERE r.noteId = n.id), " +
         "(SELECT COUNT(k) FROM BoardComment k WHERE k.noteId = n.id), n.createdAt) " +
         "FROM BoardNote n JOIN n.author a "
+
+/** By the note's own course, which never changes: the index that holds the notes in this order starts with it. */
+private const val COURSE_NOTES =
+    "SELECT new com.example.lib4gz.board.repo.BoardCourseNoteRow(n.id, l.id, l.title, n.content, n.editedAt, n.createdAt) " +
+        "FROM BoardNote n JOIN Lesson l ON l.id = n.lessonId JOIN l.module m JOIN m.course c " +
+        "WHERE n.courseId = :courseId AND l.deletedAt IS NULL AND m.deletedAt IS NULL AND c.deletedAt IS NULL "
+
+private const val NEWEST_NOTES_FIRST = "ORDER BY n.createdAt DESC, n.id DESC"
 
 /** Checks no access. */
 @Repository
@@ -106,6 +126,24 @@ interface BoardNoteRepo : JpaRepository<BoardNote, String> {
 
     @Query("$FACE WHERE n.id = :noteId")
     fun findFace(noteId: String): BoardFaceRow?
+
+    /** In no order. A note that is gone has no row. */
+    @Query("$FACE WHERE n.id IN :noteIds")
+    fun findFacesOf(noteIds: Collection<String>): List<BoardFaceRow>
+
+    @Query("SELECT COUNT(c) > 0 FROM Course c WHERE c.id = :courseId AND c.deletedAt IS NULL")
+    fun isCourseVisible(courseId: String): Boolean
+
+    /** The notes of every visible lesson of the course, newest first. */
+    @Query("$COURSE_NOTES $NEWEST_NOTES_FIRST")
+    fun findNewestOfCourse(courseId: String, limit: Limit): List<BoardCourseNoteRow>
+
+    /** The same, starting after the note these two values belong to, whether or not it is still there. */
+    @Query(
+        "$COURSE_NOTES AND n.createdAt <= :createdAt " +
+            "AND (n.createdAt < :createdAt OR n.id < :id) $NEWEST_NOTES_FIRST"
+    )
+    fun findOlderOfCourse(courseId: String, createdAt: Long, id: String, limit: Limit): List<BoardCourseNoteRow>
 
     /** Null when the note is gone or its lesson hidden. */
     @Query(

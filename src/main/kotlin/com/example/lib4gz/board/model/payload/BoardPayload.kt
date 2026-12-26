@@ -65,6 +65,12 @@ data class BoardNoteResponse(
     val canMove: Boolean
 )
 
+/** A note among those of its whole course, with the title of the lesson whose board it lies on. */
+data class BoardCourseNoteResponse(
+    val note: BoardNoteResponse,
+    val lessonTitle: String
+)
+
 /** One emoji on a note or a comment. [people] names the first 20 who chose it; [count] counts all. */
 data class BoardReactionSummary(
     val emoji: BoardEmoji,
