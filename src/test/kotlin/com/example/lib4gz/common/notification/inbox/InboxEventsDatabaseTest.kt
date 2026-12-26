@@ -3,6 +3,7 @@ package com.example.lib4gz.common.notification.inbox
 import com.example.lib4gz.MigrationCheckGuard
 import com.example.lib4gz.auth.job.RefreshTokenCleanupJob
 import com.example.lib4gz.auth.job.RegistrationCleanupJob
+import com.example.lib4gz.board.job.BoardAttachmentSweepJob
 import com.example.lib4gz.courses.model.entity.EnrollmentStatus
 import com.example.lib4gz.courses.model.payload.EnrollmentRequest
 import com.example.lib4gz.courses.model.payload.UpdateEnrollmentRequest
@@ -46,6 +47,9 @@ class InboxEventsDatabaseTest {
 
     @MockitoBean
     private lateinit var attachmentSweepJob: AttachmentSweepJob
+
+    @MockitoBean
+    private lateinit var boardAttachmentSweepJob: BoardAttachmentSweepJob
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob

@@ -3,6 +3,7 @@ package com.example.lib4gz.common.notification.inbox
 import com.example.lib4gz.auth.job.RefreshTokenCleanupJob
 import com.example.lib4gz.auth.job.RegistrationCleanupJob
 import com.example.lib4gz.auth.model.entity.User
+import com.example.lib4gz.board.job.BoardAttachmentSweepJob
 import com.example.lib4gz.common.config.common.PZRequestHeader
 import com.example.lib4gz.common.config.security.CustomUserDetailService
 import com.example.lib4gz.common.config.security.JwtProvider
@@ -57,6 +58,9 @@ class InboxRoutesTest {
 
     @MockitoBean
     private lateinit var attachmentSweepJob: AttachmentSweepJob
+
+    @MockitoBean
+    private lateinit var boardAttachmentSweepJob: BoardAttachmentSweepJob
 
     // The token filter reads the caller's account: the real one would open a connection.
     @MockitoBean

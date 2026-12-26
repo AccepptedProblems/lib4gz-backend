@@ -1,5 +1,6 @@
 package com.example.lib4gz.courses.service
 
+import com.example.lib4gz.board.repo.BoardNoteRepo
 import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
@@ -70,7 +71,8 @@ class LessonServiceImpl(
     private val summaryMapper: SummaryMapper,
     private val transactionTemplate: TransactionTemplate,
     private val attachmentRepo: SubmissionAttachmentRepo,
-    private val attachmentSweepJob: AttachmentSweepJob
+    private val attachmentSweepJob: AttachmentSweepJob,
+    private val boardNoteRepo: BoardNoteRepo
 ) : LessonService {
 
     override fun createLesson(moduleId: String, userId: String, request: CreateLessonRequest): Mono<LessonResponse> {
@@ -136,6 +138,11 @@ class LessonServiceImpl(
                     submissionRepo.countByLessonId(lessonId).toInt()
                 } else null
 
+            val boardNoteCount =
+                if (expand.has(EXPAND_BOARD_NOTE_COUNT) && enrollmentService.isTeacherInCourse(courseId, userId)) {
+                    boardNoteRepo.countByLessonId(lessonId).toInt()
+                } else null
+
             lessonMapper.toResponse(
                 lesson = lesson,
                 hasSummary = hasSummary,
@@ -144,7 +151,7 @@ class LessonServiceImpl(
                 moduleSummary = moduleSummary,
                 summary = summary,
                 exercises = exercises
-            ).copy(submissionCount = submissionCount)
+            ).copy(submissionCount = submissionCount, boardNoteCount = boardNoteCount)
         }.subscribeOn(Schedulers.boundedElastic())
     }
 
@@ -192,6 +199,7 @@ class LessonServiceImpl(
                 // Photos after the exercises are hidden, never before: see SubmissionAttachmentRepo.
                 attachmentRepo.markDeletingByLessonId(lessonId)
                 lessonRepo.delete(lesson)
+                boardNoteRepo.deleteUnder(lessonId)
             }
             // After the commit only; it never throws.
             attachmentSweepJob.passAfterDelete()
@@ -252,5 +260,6 @@ class LessonServiceImpl(
         const val EXPAND_EXERCISES = "exercises"
         const val EXPAND_MODULE = "module"
         const val EXPAND_SUBMISSION_COUNT = "submissioncount"
+        const val EXPAND_BOARD_NOTE_COUNT = "boardnotecount"
     }
 }

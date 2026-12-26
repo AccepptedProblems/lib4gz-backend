@@ -1,5 +1,6 @@
 package com.example.lib4gz.exercise.repo
 
+import com.example.lib4gz.board.job.BoardAttachmentSweepJob
 import com.example.lib4gz.common.notification.NotifierService
 import org.mockito.Mockito
 import com.example.lib4gz.MigrationCheckGuard
@@ -92,6 +93,9 @@ class AnswerMarkDatabaseTest {
 
     @MockitoBean
     private lateinit var attachmentSweepJob: AttachmentSweepJob
+
+    @MockitoBean
+    private lateinit var boardAttachmentSweepJob: BoardAttachmentSweepJob
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob

@@ -4,6 +4,7 @@ import com.example.lib4gz.MigrationCheckGuard
 import com.example.lib4gz.auth.job.RefreshTokenCleanupJob
 import com.example.lib4gz.auth.job.RegistrationCleanupJob
 import com.example.lib4gz.auth.repo.UserRepo
+import com.example.lib4gz.board.job.BoardAttachmentSweepJob
 import com.example.lib4gz.common.notification.inbox.InboxCleanupJob
 import com.example.lib4gz.common.storage.ObjectStorage
 import com.example.lib4gz.courses.service.CourseService
@@ -89,6 +90,9 @@ class AttachmentDeleteDatabaseTest {
 
     @MockitoBean
     private lateinit var attachmentSweepJob: AttachmentSweepJob
+
+    @MockitoBean
+    private lateinit var boardAttachmentSweepJob: BoardAttachmentSweepJob
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob

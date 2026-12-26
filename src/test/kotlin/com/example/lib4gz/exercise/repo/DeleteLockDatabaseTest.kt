@@ -3,6 +3,8 @@ package com.example.lib4gz.exercise.repo
 import com.example.lib4gz.MigrationCheckGuard
 import com.example.lib4gz.auth.job.RefreshTokenCleanupJob
 import com.example.lib4gz.auth.job.RegistrationCleanupJob
+import com.example.lib4gz.board.FakeObjectStorage
+import com.example.lib4gz.board.job.BoardAttachmentSweepJob
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.notification.inbox.InboxCleanupJob
 import com.example.lib4gz.courses.service.CourseService
@@ -35,6 +37,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.Primary
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.transaction.PlatformTransactionManager
@@ -104,6 +107,11 @@ class DeleteLockDatabaseTest {
         @Bean
         fun transactionTemplate(manager: PlatformTransactionManager, entityManager: EntityManager) =
             HoldingTransactionTemplate(manager, entityManager)
+
+        /** `BoardDatabaseTest` runs in this context too, and its board keeps pictures. Never the real bucket. */
+        @Bean
+        @Primary
+        fun fakeStorage() = FakeObjectStorage()
     }
 
     @MockitoBean
@@ -111,6 +119,9 @@ class DeleteLockDatabaseTest {
 
     @MockitoBean
     private lateinit var attachmentSweepJob: AttachmentSweepJob
+
+    @MockitoBean
+    private lateinit var boardAttachmentSweepJob: BoardAttachmentSweepJob
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob

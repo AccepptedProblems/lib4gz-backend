@@ -45,7 +45,9 @@ data class LessonResponse(
     // ?expand=exercises → ordered exercise list (each can carry mySubmissionStatus)
     val exercises: List<ExerciseResponse>? = null,
     // ?expand=submissionCount, teachers only: student submissions, drafts included, a delete would hide
-    val submissionCount: Int? = null
+    val submissionCount: Int? = null,
+    // ?expand=boardNoteCount, teachers only: notes on the boards a delete would remove
+    val boardNoteCount: Int? = null
 )
 
 /**

@@ -3,6 +3,7 @@ package com.example.lib4gz.courses.service
 import com.example.lib4gz.auth.model.entity.User
 import com.example.lib4gz.auth.model.entity.UserRole
 import com.example.lib4gz.auth.repo.UserRepo
+import com.example.lib4gz.board.repo.BoardNoteRepo
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
 import com.example.lib4gz.common.utils.ExpandTokens
@@ -74,7 +75,8 @@ class CourseServiceImpl(
     private val progressService: ProgressService,
     private val transactionTemplate: TransactionTemplate,
     private val attachmentRepo: SubmissionAttachmentRepo,
-    private val attachmentSweepJob: AttachmentSweepJob
+    private val attachmentSweepJob: AttachmentSweepJob,
+    private val boardNoteRepo: BoardNoteRepo
 ) : CourseService {
 
     override fun createCourse(userId: String, request: CreateCourseRequest): Mono<CourseResponse> {
@@ -193,6 +195,7 @@ class CourseServiceImpl(
                 // Photos after the exercises are hidden, never before: see SubmissionAttachmentRepo.
                 attachmentRepo.markDeletingByCourseId(courseId)
                 lessonRepo.hideByCourseId(courseId)
+                boardNoteRepo.deleteUnder(courseId)
                 moduleRepo.hideByCourseId(courseId)
                 courseRepo.delete(course)
             }

@@ -3,6 +3,7 @@ package com.example.lib4gz.courses.service
 import com.example.lib4gz.auth.model.entity.User
 import com.example.lib4gz.auth.repo.UserRepo
 import com.example.lib4gz.auth.service.passThroughTransactionTemplate
+import com.example.lib4gz.board.repo.BoardNoteRepo
 import com.example.lib4gz.common.utils.ExpandTokens
 import com.example.lib4gz.courses.model.entity.Course
 import com.example.lib4gz.courses.model.entity.Enrollment
@@ -55,7 +56,8 @@ class CourseServiceImplTest {
         progressService = mock(ProgressService::class.java),
         transactionTemplate = passThroughTransactionTemplate(),
         attachmentRepo = mock(SubmissionAttachmentRepo::class.java),
-        attachmentSweepJob = mock(AttachmentSweepJob::class.java)
+        attachmentSweepJob = mock(AttachmentSweepJob::class.java),
+        boardNoteRepo = mock(BoardNoteRepo::class.java)
     )
 
     private val creator = User(id = "usr_creator", email = "c@x.com", username = "creator", name = "Creator")

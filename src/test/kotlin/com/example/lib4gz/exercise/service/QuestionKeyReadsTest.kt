@@ -5,6 +5,7 @@ import com.example.lib4gz.auth.service.passThroughTransactionTemplate
 import com.example.lib4gz.common.exception.UnauthorizedException
 import com.example.lib4gz.common.storage.ObjectStorage
 import com.example.lib4gz.common.utils.ExpandTokens
+import com.example.lib4gz.board.repo.BoardNoteRepo
 import com.example.lib4gz.courses.model.entity.Course
 import com.example.lib4gz.courses.model.entity.Lesson
 import com.example.lib4gz.courses.model.entity.Module
@@ -77,7 +78,7 @@ class QuestionKeyReadsTest {
     private val lessonService = LessonServiceImpl(
         lessonRepo, mock(ModuleRepo::class.java), mock(SummaryRepo::class.java), exerciseRepo, questionRepo,
         submissionRepo, exerciseService, enrollmentService, LessonMapper(), ModuleMapper(), SummaryMapper(),
-        passThroughTransactionTemplate(), attachmentRepo, sweepJob
+        passThroughTransactionTemplate(), attachmentRepo, sweepJob, mock(BoardNoteRepo::class.java)
     )
     private val lessonSubmissionsService = LessonSubmissionsServiceImpl(
         lessonRepo, exerciseRepo, submissionRepo, questionRepo, studentAnswerRepo, enrollmentRepo,

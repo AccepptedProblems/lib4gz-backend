@@ -46,6 +46,13 @@ interface AttachmentService {
 
     /** The caller removes one of their photos. Gone for good once storage confirms; else left to the sweep. */
     fun remove(attachmentId: String, userId: String): Mono<Void>
+
+    /**
+     * The photo check of every upload in the app: checks [file], then hands [store] the server's own JPEG of it.
+     * Both run as one task on the photo scheduler. A photo that is refused answers 400, a full queue 503.
+     * [upload] names the upload in the log.
+     */
+    fun <T : Any> checkThen(file: MultipartFile, upload: String, store: (ByteArray) -> T): Mono<T>
 }
 
 /**
@@ -111,13 +118,14 @@ class AttachmentServiceImpl internal constructor(
     override fun upload(exerciseId: String, userId: String, file: MultipartFile): Mono<UploadAttachmentResponse> =
         Mono.fromCallable { firstLook(exerciseId, userId) }
             .subscribeOn(Schedulers.boundedElastic())
-            .flatMap {
-                Mono.fromCallable { store(exerciseId, userId, checkPhoto(exerciseId, userId, file)) }
-                    .subscribeOn(photoScheduler)
-                    .onErrorMap(RejectedExecutionException::class.java) {
-                        log.warn("Photo checks full: user {} exercise {} refused as busy", userId, exerciseId)
-                        busy()
-                    }
+            .flatMap { checkThen(file, "user $userId exercise $exerciseId") { store(exerciseId, userId, it) } }
+
+    override fun <T : Any> checkThen(file: MultipartFile, upload: String, store: (ByteArray) -> T): Mono<T> =
+        Mono.fromCallable { store(checkPhoto(file, upload)) }
+            .subscribeOn(photoScheduler)
+            .onErrorMap(RejectedExecutionException::class.java) {
+                log.warn("Photo checks full: {} refused as busy", upload)
+                busy()
             }
 
     /**
@@ -157,18 +165,18 @@ class AttachmentServiceImpl internal constructor(
      * Item 3, on a photo scheduler thread: reads the part's bytes and returns the JPEG the server wrote.
      * Runs before the first transaction, so a refusal or a failure here leaves no row.
      */
-    private fun checkPhoto(exerciseId: String, userId: String, file: MultipartFile): ByteArray =
+    private fun checkPhoto(file: MultipartFile, upload: String): ByteArray =
         try {
             clean(file.originalFilename, file.bytes)
         } catch (e: RefusedUpload) {
             log.warn(
-                "Upload refused: user {} exercise {} reason {} bytes {} name \"{}\"",
-                userId, exerciseId, e.reason, file.size, nameForLog(file.originalFilename)
+                "Upload refused: {} reason {} bytes {} name \"{}\"",
+                upload, e.reason, file.size, nameForLog(file.originalFilename)
             )
             throw BadRequestException(e.message ?: RefusedUpload.Reason.UNREADABLE.sentence)
         } catch (e: Throwable) {
             // An OutOfMemoryError included: the check let go of the picture, the server goes on.
-            log.error("Photo check failed: user {} exercise {} bytes {}", userId, exerciseId, file.size, e)
+            log.error("Photo check failed: {} bytes {}", upload, file.size, e)
             throw busy()
         }
 

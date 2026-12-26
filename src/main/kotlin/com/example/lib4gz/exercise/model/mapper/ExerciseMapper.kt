@@ -139,7 +139,8 @@ class AttachmentMapper(private val storage: ObjectStorage) {
             .map { signed(it.id, it.kind, it.contentType, it.sizeBytes, it.objectKey, it.createdAt) }
     }
 
-    private fun signed(
+    /** The fields of any stored picture, the board's too, with a fresh view link. Storage must be on. */
+    fun signed(
         id: String,
         kind: AttachmentKind,
         contentType: String,

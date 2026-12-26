@@ -1,5 +1,6 @@
 package com.example.lib4gz.courses.service
 
+import com.example.lib4gz.board.repo.BoardNoteRepo
 import com.example.lib4gz.common.exception.BadRequestException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.exception.UnauthorizedException
@@ -55,7 +56,8 @@ class ModuleServiceImpl(
     private val moduleMapper: ModuleMapper,
     private val transactionTemplate: TransactionTemplate,
     private val attachmentRepo: SubmissionAttachmentRepo,
-    private val attachmentSweepJob: AttachmentSweepJob
+    private val attachmentSweepJob: AttachmentSweepJob,
+    private val boardNoteRepo: BoardNoteRepo
 ) : ModuleService {
 
     override fun createModule(courseId: String, userId: String, request: CreateModuleRequest): Mono<ModuleResponse> {
@@ -99,7 +101,11 @@ class ModuleServiceImpl(
                 if (expand.has(EXPAND_SUBMISSION_COUNT) && enrollmentService.isTeacherInCourse(module.course.id, userId)) {
                     submissionRepo.countByModuleId(moduleId).toInt()
                 } else null
-            moduleMapper.toResponse(module, lessonCount).copy(submissionCount = submissionCount)
+            val boardNoteCount =
+                if (expand.has(EXPAND_BOARD_NOTE_COUNT) && enrollmentService.isTeacherInCourse(module.course.id, userId)) {
+                    boardNoteRepo.countByModuleId(moduleId).toInt()
+                } else null
+            moduleMapper.toResponse(module, lessonCount).copy(submissionCount = submissionCount, boardNoteCount = boardNoteCount)
         }.subscribeOn(Schedulers.boundedElastic())
     }
 
@@ -145,6 +151,7 @@ class ModuleServiceImpl(
                 // Photos after the exercises are hidden, never before: see SubmissionAttachmentRepo.
                 attachmentRepo.markDeletingByModuleId(moduleId)
                 lessonRepo.hideByModuleId(moduleId)
+                boardNoteRepo.deleteUnder(moduleId)
                 moduleRepo.delete(module)
             }
             // After the commit only; it never throws.
@@ -201,5 +208,6 @@ class ModuleServiceImpl(
 
     companion object {
         const val EXPAND_SUBMISSION_COUNT = "submissioncount"
+        const val EXPAND_BOARD_NOTE_COUNT = "boardnotecount"
     }
 }

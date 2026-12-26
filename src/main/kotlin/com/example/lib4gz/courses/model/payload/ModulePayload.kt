@@ -25,6 +25,8 @@ data class ModuleResponse(
     val lessonCount: Int? = null,
     // ?expand=submissionCount, teachers only: student submissions, drafts included, a delete would hide
     val submissionCount: Int? = null,
+    // ?expand=boardNoteCount, teachers only: notes on the boards a delete would remove
+    val boardNoteCount: Int? = null,
     val createdAt: Long,
     val updatedAt: Long
 )

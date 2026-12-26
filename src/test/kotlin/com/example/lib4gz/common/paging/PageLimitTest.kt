@@ -14,4 +14,11 @@ class PageLimitTest {
         )
         cases.forEach { (raw, want) -> assertEquals(want, PageLimit.of(raw), "limit=$raw") }
     }
+
+    @Test
+    fun `an endpoint's own default stands in for a missing or bad limit only`() {
+        listOf(null, "", "abc").forEach { assertEquals(50, PageLimit.of(it, 50)) }
+        assertEquals(7, PageLimit.of("7", 50))
+        assertEquals(PageLimit.MAX, PageLimit.of("1000", 50))
+    }
 }

@@ -59,6 +59,7 @@ class LessonController(
      *                 to fully populate the Exercise Attempt screen in one call)
      *   - `module`    embeds the owning module summary
      *   - `submissionCount` adds, for a teacher, how many student submissions the lesson holds
+     *   - `boardNoteCount` adds, for a teacher, how many notes lie on its board
      */
     @GetMapping("/lessons/{lessonId}")
     fun getLesson(

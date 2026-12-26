@@ -18,7 +18,8 @@ import java.time.LocalDate
  *
  * From [enrollmentRequested] on, the methods write or delete lines of the bell. They never throw: a failure is
  * logged here. Call them after the action has committed, never inside its transaction. The person who
- * acted is dropped from the recipients.
+ * acted is dropped from the recipients. A line holds the titles as they are now; one about a board also holds the
+ * ids of the note and the comment it opens.
  */
 interface NotifierService {
     /** The code that proves an address before a sign-up may continue. */
@@ -64,6 +65,24 @@ interface NotifierService {
     fun lessonReviewed(
         teacherId: String, studentId: String,
         courseId: String, courseTitle: String, lessonId: String, lessonTitle: String
+    )
+
+    /** Someone commented on a person's note on a lesson's board. */
+    fun boardNoteCommented(
+        actorId: String, noteAuthorId: String,
+        courseId: String, courseTitle: String, lessonId: String, lessonTitle: String, noteId: String, commentId: String
+    )
+
+    /** Someone answered a person's comment, [answeredCommentId], with [commentId]. */
+    fun boardCommentReplied(
+        actorId: String, commentAuthorId: String, answeredCommentId: String,
+        courseId: String, courseTitle: String, lessonId: String, lessonTitle: String, noteId: String, commentId: String
+    )
+
+    /** Someone tagged people in a comment, or in the note's own text when [commentId] is null. */
+    fun boardMentioned(
+        actorId: String, taggedIds: Collection<String>,
+        courseId: String, courseTitle: String, lessonId: String, lessonTitle: String, noteId: String, commentId: String?
     )
 }
 
@@ -206,4 +225,56 @@ class NotifierServiceImpl(
                 params = mapOf("courseTitle" to courseTitle, "lessonTitle" to lessonTitle)
             )
         )
+
+    override fun boardNoteCommented(
+        actorId: String, noteAuthorId: String,
+        courseId: String, courseTitle: String, lessonId: String, lessonTitle: String, noteId: String, commentId: String
+    ) =
+        inboxWriter.write(
+            InboxEvent(
+                type = NotificationType.BOARD_NOTE_COMMENTED,
+                recipientIds = listOf(noteAuthorId),
+                actorId = actorId,
+                courseId = courseId,
+                lessonId = lessonId,
+                groupId = noteId,
+                params = boardParams(courseTitle, lessonTitle, noteId, commentId)
+            )
+        )
+
+    override fun boardCommentReplied(
+        actorId: String, commentAuthorId: String, answeredCommentId: String,
+        courseId: String, courseTitle: String, lessonId: String, lessonTitle: String, noteId: String, commentId: String
+    ) =
+        inboxWriter.write(
+            InboxEvent(
+                type = NotificationType.BOARD_COMMENT_REPLIED,
+                recipientIds = listOf(commentAuthorId),
+                actorId = actorId,
+                courseId = courseId,
+                lessonId = lessonId,
+                groupId = answeredCommentId,
+                params = boardParams(courseTitle, lessonTitle, noteId, commentId)
+            )
+        )
+
+    override fun boardMentioned(
+        actorId: String, taggedIds: Collection<String>,
+        courseId: String, courseTitle: String, lessonId: String, lessonTitle: String, noteId: String, commentId: String?
+    ) =
+        inboxWriter.write(
+            InboxEvent(
+                type = NotificationType.BOARD_MENTIONED,
+                recipientIds = taggedIds,
+                actorId = actorId,
+                courseId = courseId,
+                lessonId = lessonId,
+                groupId = noteId,
+                params = boardParams(courseTitle, lessonTitle, noteId, commentId)
+            )
+        )
+
+    private fun boardParams(courseTitle: String, lessonTitle: String, noteId: String, commentId: String?): Map<String, String> =
+        mapOf("courseTitle" to courseTitle, "lessonTitle" to lessonTitle, "noteId" to noteId) +
+            (if (commentId == null) emptyMap() else mapOf("commentId" to commentId))
 }

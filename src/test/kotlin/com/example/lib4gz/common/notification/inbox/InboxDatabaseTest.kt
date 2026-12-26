@@ -3,6 +3,7 @@ package com.example.lib4gz.common.notification.inbox
 import com.example.lib4gz.MigrationCheckGuard
 import com.example.lib4gz.auth.job.RefreshTokenCleanupJob
 import com.example.lib4gz.auth.job.RegistrationCleanupJob
+import com.example.lib4gz.board.job.BoardAttachmentSweepJob
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import jakarta.persistence.EntityManager
@@ -54,6 +55,9 @@ class InboxDatabaseTest {
 
     @MockitoBean
     private lateinit var attachmentSweepJob: AttachmentSweepJob
+
+    @MockitoBean
+    private lateinit var boardAttachmentSweepJob: BoardAttachmentSweepJob
 
     @MockitoBean
     private lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob

@@ -2,6 +2,7 @@ package com.example.lib4gz.fisher.live
 
 import com.example.lib4gz.auth.job.RefreshTokenCleanupJob
 import com.example.lib4gz.auth.job.RegistrationCleanupJob
+import com.example.lib4gz.board.job.BoardAttachmentSweepJob
 import com.example.lib4gz.common.config.security.loader.AppSecurityConfigLoader
 import com.example.lib4gz.common.config.security.loader.SecurityConfigProperties
 import com.example.lib4gz.common.notification.inbox.InboxCleanupJob
@@ -556,6 +557,9 @@ class FisherLiveSignInTest {
 
         @MockitoBean
         lateinit var attachmentSweepJob: AttachmentSweepJob
+
+        @MockitoBean
+        lateinit var boardAttachmentSweepJob: BoardAttachmentSweepJob
 
         @MockitoBean
         lateinit var refreshTokenCleanupJob: RefreshTokenCleanupJob

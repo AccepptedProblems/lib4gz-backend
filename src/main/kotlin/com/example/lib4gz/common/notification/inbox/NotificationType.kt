@@ -11,5 +11,11 @@ enum class NotificationType {
     LESSON_REVIEWED,
 
     /** Nothing produces it yet. */
-    BILL_DUE
+    BILL_DUE,
+
+    BOARD_NOTE_COMMENTED,
+
+    BOARD_COMMENT_REPLIED,
+
+    BOARD_MENTIONED
 }

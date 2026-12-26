@@ -19,7 +19,7 @@ import javax.imageio.stream.MemoryCacheImageOutputStream
 
 /**
  * Proves an upload is a clean photo and returns a new JPEG drawn from its pixels alone.
- * The checks run in a fixed order and stop at the first failure; see `CLAUDE.md` beside this file.
+ * The checks run in a fixed order and stop at the first failure.
  * Safe to share between threads: every call makes its own reader and writer.
  */
 class PhotoCheck(
@@ -147,7 +147,7 @@ class PhotoCheck(
     }
 
     companion object {
-        /** Each at least 7 characters long, lower case. See `CLAUDE.md` for why. */
+        /** Each at least 7 characters long, lower case: shorter ones turn up by chance in honest photos. */
         internal val SCRIPT_MARKERS = listOf("<script", "<iframe", "<!doctype", "javascript:")
 
         private val MARKER_BYTES = SCRIPT_MARKERS.map { it.toByteArray(Charsets.US_ASCII) }

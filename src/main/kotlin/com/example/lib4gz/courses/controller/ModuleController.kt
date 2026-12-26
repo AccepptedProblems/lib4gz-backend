@@ -49,7 +49,7 @@ class ModuleController(
         return moduleService.reorderModules(courseId, userId, request.moduleIds)
     }
 
-    /** `?expand=submissionCount` adds, for a teacher, how many student submissions the module holds. */
+    /** `?expand=submissionCount,boardNoteCount` adds, for a teacher, how many student submissions and board notes the module holds. */
     @GetMapping("/modules/{moduleId}")
     fun getModule(
         @PathVariable moduleId: String,

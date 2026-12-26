@@ -104,6 +104,10 @@ application:
   # it was given: a change here reaches only links made or copied afterwards.
   invite:
     ttl-days: ${INVITE_LINK_TTL_DAYS:}
+  # The whiteboard of a lesson (board/service/BoardProperties.kt).
+  board:
+    max-notes: 15               # notes one board holds
+    max-notes-per-person: 2     # does not bind a teacher of the course
   # Lightning Kart. A finish faster than these allow is refused, so they must match the game's own
   # constants in the frontend (lightning-kart engine/constants.ts and track/lap.ts).
   race:

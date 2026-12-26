@@ -117,6 +117,38 @@ class NotifierServiceImplTest {
         )
     }
 
+    @Test
+    fun `a comment goes by note, a reply by the comment answered, a tag by note, and each holds the ids its link needs`() {
+        val note = mapOf("courseTitle" to "Course", "lessonTitle" to "Lesson", "noteId" to "bnt_1")
+        val comment = note + ("commentId" to "bcm_2")
+
+        notifier.boardNoteCommented(
+            actorId = "usr_a", noteAuthorId = "usr_n", courseId = "crs_1", courseTitle = "Course",
+            lessonId = "les_1", lessonTitle = "Lesson", noteId = "bnt_1", commentId = "bcm_2"
+        )
+        verify(inboxWriter).write(
+            InboxEvent(NotificationType.BOARD_NOTE_COMMENTED, listOf("usr_n"), "usr_a", "crs_1", "les_1", "bnt_1", comment)
+        )
+
+        notifier.boardCommentReplied(
+            actorId = "usr_a", commentAuthorId = "usr_c", answeredCommentId = "bcm_1", courseId = "crs_1", courseTitle = "Course",
+            lessonId = "les_1", lessonTitle = "Lesson", noteId = "bnt_1", commentId = "bcm_2"
+        )
+        verify(inboxWriter).write(
+            InboxEvent(NotificationType.BOARD_COMMENT_REPLIED, listOf("usr_c"), "usr_a", "crs_1", "les_1", "bcm_1", comment)
+        )
+
+        for ((commentId, params) in listOf("bcm_2" to comment, null to note)) {
+            notifier.boardMentioned(
+                actorId = "usr_a", taggedIds = listOf("usr_1", "usr_2"), courseId = "crs_1", courseTitle = "Course",
+                lessonId = "les_1", lessonTitle = "Lesson", noteId = "bnt_1", commentId = commentId
+            )
+            verify(inboxWriter).write(
+                InboxEvent(NotificationType.BOARD_MENTIONED, listOf("usr_1", "usr_2"), "usr_a", "crs_1", "les_1", "bnt_1", params)
+            )
+        }
+    }
+
     /** The single `send` the notifier made, as (to, subject, body). */
     private fun sent(): Triple<String, String, String> {
         val to = ArgumentCaptor.forClass(String::class.java)
