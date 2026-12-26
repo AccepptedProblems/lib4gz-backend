@@ -239,7 +239,7 @@ class ReviewReadRepo(private val em: EntityManager) {
         const val HAS_ANSWER = "(NOT ${AnswerText.BLANK_SQL} OR (e.type = 'OPEN_ANSWER' AND EXISTS " +
             "(SELECT 1 FROM submission_attachments a WHERE a.submission_id = s.id AND a.status = 'READY')))"
 
-        /** `answered_at` 0 marks work handed in before marks existed. */
+        /** `answered_at` above 0: see `StudentAnswer.answeredAt` for the others. */
         const val NEEDS_MARK = "(sa.mark IS NULL AND sa.answered_at > 0 AND $HAS_ANSWER)"
 
         const val COUNT_TO_MARK = "COUNT(sa.id) FILTER (WHERE $NEEDS_MARK)"

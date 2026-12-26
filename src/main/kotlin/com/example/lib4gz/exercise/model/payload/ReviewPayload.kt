@@ -32,6 +32,9 @@ data class ReviewStudentRow(
     val comments: Int
 )
 
+/** How many students "mark all as reviewed" moved. */
+data class ReviewAllResponse(val students: Int)
+
 data class StudentReviewResponse(
     val user: UserSummary,
     /** Students left to review in this lesson. */

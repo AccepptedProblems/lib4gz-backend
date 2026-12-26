@@ -12,6 +12,7 @@ import com.example.lib4gz.exercise.model.entity.MarkSource
 import com.example.lib4gz.exercise.model.entity.QuestionVisibility
 import com.example.lib4gz.exercise.model.payload.AttachmentResponse
 import com.example.lib4gz.exercise.model.payload.QuestionResponse
+import com.example.lib4gz.exercise.model.payload.ReviewAllResponse
 import com.example.lib4gz.exercise.model.payload.ReviewAnswerRow
 import com.example.lib4gz.exercise.model.payload.ReviewLessonItem
 import com.example.lib4gz.exercise.model.payload.ReviewLessonsResponse
@@ -22,6 +23,7 @@ import com.example.lib4gz.exercise.model.payload.ReviewStudentRow
 import com.example.lib4gz.exercise.model.payload.StudentAnswerResponse
 import com.example.lib4gz.exercise.model.payload.StudentReviewResponse
 import com.example.lib4gz.exercise.model.payload.TallyLine
+import com.example.lib4gz.exercise.service.ReviewAllService
 import com.example.lib4gz.exercise.service.ReviewReadService
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
@@ -30,6 +32,7 @@ import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.ResultActions
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
@@ -40,7 +43,8 @@ import reactor.core.publisher.Mono
 class ReviewControllerTest {
 
     private val service = mock(ReviewReadService::class.java)
-    private val mvc: MockMvc = MockMvcBuilders.standaloneSetup(ReviewController(service))
+    private val reviewAll = mock(ReviewAllService::class.java)
+    private val mvc: MockMvc = MockMvcBuilders.standaloneSetup(ReviewController(service, reviewAll))
         .setControllerAdvice(GlobalExceptionHandler())
         .build()
 
@@ -74,6 +78,15 @@ class ReviewControllerTest {
         answer("/v1/lessons/les_1/review/students?list=reviewed&limit=20&cursor=abc").andExpectExactly(
             """{"items":[{"user":$user,"exercisesHandedIn":1,"exerciseCount":2,"toMark":3,"right":4,"wrong":5,"comments":6}],"nextCursor":"next"}"""
         )
+    }
+
+    @Test
+    fun `marking all as reviewed answers how many students moved`() {
+        `when`(reviewAll.markAllReviewed("les_1", "usr_t")).thenReturn(Mono.just(ReviewAllResponse(12)))
+        val started = mvc.perform(
+            post("/v1/lessons/les_1/review/mark-all-reviewed").header(PZRequestHeader.USER_ID, "usr_t")
+        ).andReturn()
+        mvc.perform(asyncDispatch(started)).andExpectExactly("""{"students":12}""")
     }
 
     @Test

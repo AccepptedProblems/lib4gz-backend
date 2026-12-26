@@ -2,11 +2,13 @@ package com.example.lib4gz.exercise.controller
 
 import com.example.lib4gz.common.config.common.PZRequestHeader
 import com.example.lib4gz.common.paging.CursorPage
+import com.example.lib4gz.exercise.model.payload.ReviewAllResponse
 import com.example.lib4gz.exercise.model.payload.ReviewAnswerRow
 import com.example.lib4gz.exercise.model.payload.ReviewLessonsResponse
 import com.example.lib4gz.exercise.model.payload.ReviewQuestionsResponse
 import com.example.lib4gz.exercise.model.payload.ReviewStudentRow
 import com.example.lib4gz.exercise.model.payload.StudentReviewResponse
+import com.example.lib4gz.exercise.service.ReviewAllService
 import com.example.lib4gz.exercise.service.ReviewReadService
 import org.springframework.web.bind.annotation.*
 import reactor.core.publisher.Mono
@@ -15,7 +17,8 @@ import reactor.core.publisher.Mono
 @RestController
 @RequestMapping("/v1")
 class ReviewController(
-    private val reviewReadService: ReviewReadService
+    private val reviewReadService: ReviewReadService,
+    private val reviewAllService: ReviewAllService
 ) {
 
     @GetMapping("/courses/{courseId}/review/lessons")
@@ -38,6 +41,14 @@ class ReviewController(
         return reviewReadService.pageStudents(
             lessonId = lessonId, callerId = callerId, list = list, limit = limit, cursor = cursor
         )
+    }
+
+    @PostMapping("/lessons/{lessonId}/review/mark-all-reviewed")
+    fun markAllReviewed(
+        @PathVariable lessonId: String,
+        @RequestHeader(PZRequestHeader.USER_ID) callerId: String
+    ): Mono<ReviewAllResponse> {
+        return reviewAllService.markAllReviewed(lessonId = lessonId, teacherId = callerId)
     }
 
     @GetMapping("/lessons/{lessonId}/review/students/{userId}")

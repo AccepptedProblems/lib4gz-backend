@@ -8,6 +8,7 @@ import org.hibernate.annotations.SQLDelete
 import org.hibernate.annotations.Where
 import org.hibernate.type.SqlTypes
 import java.time.Instant
+import kotlin.math.abs
 import com.example.lib4gz.common.utils.IdGenerator
 
 @Entity
@@ -225,7 +226,11 @@ data class StudentAnswer(
     @Column(name = "mark_source", length = 10)
     var markSource: MarkSource? = null,
 
-    /** When the answer's text or photos last changed. Not `updatedAt`, which a mark or a comment moves too. */
+    /**
+     * When the answer's text or photos last changed. Not `updatedAt`, which a mark or a comment moves too.
+     * Only above 0 can the answer wait for a mark: 0 is work handed in before marks existed, and a teacher who
+     * marks a whole lesson as reviewed turns the time negative, so the time itself is kept.
+     */
     @Column(name = "answered_at", nullable = false)
     var answeredAt: Long = Instant.now().toEpochMilli(),
 
@@ -249,6 +254,6 @@ data class StudentAnswer(
     fun answerChanged() {
         mark = null
         markSource = null
-        answeredAt = maxOf(Instant.now().toEpochMilli(), answeredAt + 1)
+        answeredAt = maxOf(Instant.now().toEpochMilli(), abs(answeredAt) + 1)
     }
 }

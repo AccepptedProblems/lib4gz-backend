@@ -17,12 +17,17 @@ import com.example.lib4gz.common.utils.ExpandTokens
 import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import com.example.lib4gz.exercise.model.entity.AnswerMark
 import com.example.lib4gz.exercise.model.entity.MarkSource
+import com.example.lib4gz.exercise.model.payload.AnswerRequest
+import com.example.lib4gz.exercise.model.payload.CreateSubmissionRequest
+import com.example.lib4gz.exercise.model.payload.MarkRequest
 import com.example.lib4gz.exercise.model.payload.ReviewLessonItem
 import com.example.lib4gz.exercise.model.payload.ReviewQuestionItem
 import com.example.lib4gz.exercise.model.payload.ReviewStudentRow
 import com.example.lib4gz.exercise.model.payload.StudentReviewResponse
 import com.example.lib4gz.exercise.service.ExerciseService
+import com.example.lib4gz.exercise.service.ReviewAllService
 import com.example.lib4gz.exercise.service.ReviewReadService
+import com.example.lib4gz.exercise.service.SubmissionService
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -43,6 +48,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.Duration
 import java.util.UUID
@@ -51,7 +57,7 @@ import java.util.concurrent.TimeUnit
 import javax.sql.DataSource
 
 /**
- * A teacher's reviewing reads against a real Postgres: what each count counts, the paging, the neighbours,
+ * A teacher's reviewing reads, and marking all as reviewed, against a real Postgres: what each count counts, the paging, the neighbours,
  * the number of statements, and who is refused with a real token. Runs only inside the migration check, and
  * only when the resolved datasource is on localhost: it writes rows. See `Lib4gzApplicationTests`. Each test
  * makes its own course under a random tag. Storage is a mock that is on and signs links.
@@ -88,6 +94,8 @@ class ReviewReadDatabaseTest {
     private lateinit var storage: ObjectStorage
 
     @Autowired private lateinit var service: ReviewReadService
+    @Autowired private lateinit var reviewAllService: ReviewAllService
+    @Autowired private lateinit var submissionService: SubmissionService
     @Autowired private lateinit var exerciseService: ExerciseService
     @Autowired private lateinit var reviewReadRepo: ReviewReadRepo
     @Autowired private lateinit var questionRepo: QuestionRepo
@@ -1079,6 +1087,104 @@ class ReviewReadDatabaseTest {
         }
         assertTrue(read(an, binh).contains(""""myRightCount":0,"myMarkedCount":0,"myCommentCount":0"""), read(an, binh))
         assertTrue(read(binh, an).contains(""""myRightCount":1,"myMarkedCount":1,"myCommentCount":1"""), read(binh, an))
+    }
+
+    private fun answerRows(submission: String) = jdbc.queryForList(
+        "SELECT id, answer, teacher_comment, mark, mark_source, answered_at, updated_at FROM student_answers WHERE submission_id = ? ORDER BY id",
+        submission
+    )
+
+    private fun allRows(c: Cases) = c.ids.values.flatMap { user ->
+        jdbc.queryForList("SELECT id FROM submissions WHERE user_id = ?", String::class.java, user).flatMap(::answerRows)
+    }.associateBy { it["id"] as String }
+
+    @Test
+    fun `marking all as reviewed moves every waiting student, sets no mark, and leaves every other row`() {
+        val c = Cases()
+        val elsewhere = c.f.lesson(title = "Other")
+        val otherExercise = c.f.exercise(elsewhere)
+        c.f.answer(c.f.handIn(otherExercise, c.ids.getValue("unmarked")), c.f.question(otherExercise), "a")
+        val before = allRows(c)
+        val comments = c.reviewed.values.sumOf { it[3] }
+
+        assertEquals(c.toReview.size, reviewAllService.markAllReviewed(c.lesson, c.f.teacher).block()!!.students)
+
+        assertEquals(emptyList<ReviewStudentRow>(), c.f.students(c.lesson, "toReview"))
+        val reviewed = c.f.students(c.lesson, "reviewed")
+        assertEquals(
+            c.reviewed + c.toReview.mapValues { (_, row) -> listOf(0) + row.drop(1) },
+            reviewed.associate { it.user.name to counts(it) }
+        )
+        assertEquals(comments, reviewed.sumOf { it.comments })
+        assertEquals(mapOf(c.lesson to 0, elsewhere to 1), c.f.lessons().lessons.associate { it.lessonId to it.toReview })
+        assertEquals(0, c.f.questions(c.lesson).values.sumOf { it.toMark })
+
+        val after = allRows(c)
+        val changed = after.filter { (id, row) -> row != before[id] }
+        assertEquals(c.toReview.size, changed.size)
+        changed.forEach { (id, row) ->
+            val old = before.getValue(id)
+            assertEquals(-(old["answered_at"] as Long), row["answered_at"])
+            assertTrue(row["updated_at"] as Long > old["updated_at"] as Long)
+            assertEquals(old - "answered_at" - "updated_at", row - "answered_at" - "updated_at")
+        }
+
+        // Nothing is left to move, so a second press writes nothing.
+        assertEquals(0, reviewAllService.markAllReviewed(c.lesson, c.f.teacher).block()!!.students)
+        assertEquals(after, allRows(c))
+    }
+
+    @Test
+    fun `after marking all, an answer can still be marked, and one its student changes waits again`() {
+        val f = Fixture()
+        val lesson = f.lesson()
+        val exercise = f.exercise(lesson)
+        val question = f.question(exercise)
+        val an = f.member("An").also { f.answer(f.handIn(exercise, it), question, "x") }
+        val binh = f.member("Binh").also { f.answer(f.handIn(exercise, it), question, "x") }
+        fun waiting() = f.students(lesson, "toReview").map { it.user.name }
+        fun save(user: String, text: String) = submissionService.createOrUpdateSubmission(
+            exercise, user, CreateSubmissionRequest(listOf(AnswerRequest(question, text)))
+        ).block()!!
+        val seen = f.answers(question).items.associate { it.user.name to it.answer }
+        assertEquals(2, reviewAllService.markAllReviewed(lesson, f.teacher).block()!!.students)
+
+        // The same text again is no change.
+        save(an, "x")
+        assertEquals(emptyList<String>(), waiting())
+
+        save(binh, "y")
+        assertEquals(listOf("Binh"), waiting())
+        val changed = f.answers(question).items.single { it.user.id == binh }.answer
+        assertTrue(changed.answeredAt > seen.getValue("Binh").answeredAt)
+
+        val now = f.answers(question).items.single { it.user.id == an }.answer
+        val marked = submissionService.markAnswer(now.id, f.teacher, MarkRequest("WRONG", now.answeredAt)).block()!!
+        assertEquals(AnswerMark.WRONG, marked.mark)
+        submissionService.markAnswer(now.id, f.teacher, MarkRequest(null, now.answeredAt)).block()
+        assertEquals(listOf("Binh"), waiting())
+    }
+
+    @Test
+    fun `with a real token only a teacher marks all as reviewed`() {
+        val f = Fixture()
+        val lesson = f.lesson()
+        val exercise = f.exercise(lesson)
+        val student = f.member("Student")
+        f.answer(f.handIn(exercise, student), f.question(exercise), "x")
+        val path = "/v1/lessons/$lesson/review/mark-all-reviewed"
+        fun press(user: String): Int {
+            val token = jwtProvider.generateAccessToken(User(id = user, email = "$user@school.test", username = user, name = "N")).token
+            val started = mvc.perform(post(path).header("access_token", token).header(PZRequestHeader.USER_ID, f.teacher)).andReturn()
+            return mvc.perform(asyncDispatch(started)).andReturn().response.status
+        }
+
+        listOf(student, f.user("Stranger"), Fixture().teacher).forEach { assertEquals(403, press(it)) }
+        mvc.perform(post(path).header(PZRequestHeader.USER_ID, f.teacher)).andExpect(status().isUnauthorized)
+        assertEquals(1, f.students(lesson, "toReview").size)
+
+        assertEquals(200, press(f.teacher))
+        assertEquals(0, f.students(lesson, "toReview").size)
     }
 
     @Test
