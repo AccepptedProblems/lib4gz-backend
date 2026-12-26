@@ -84,8 +84,3 @@ kotlin {
 tasks.withType<Test> {
 	useJUnitPlatform()
 }
-
-// CLAUDE.md files sit beside what they describe (db/migration); they are not shipped in the jar.
-tasks.processResources {
-	exclude("**/*.md")
-}
