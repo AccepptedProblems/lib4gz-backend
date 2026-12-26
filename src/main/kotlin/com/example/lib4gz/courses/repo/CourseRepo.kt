@@ -1,7 +1,9 @@
 package com.example.lib4gz.courses.repo
 
 import com.example.lib4gz.courses.model.entity.Course
+import jakarta.persistence.LockModeType
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Query
 import org.springframework.stereotype.Repository
 
@@ -9,6 +11,11 @@ import org.springframework.stereotype.Repository
 interface CourseRepo : JpaRepository<Course, String> {
 
     fun findByCode(code: String): Course?
+
+    /** The course, locked until the transaction ends. Locks nothing when there is no row. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM Course c WHERE c.id = :id")
+    fun lockById(id: String): Course?
 
     fun findByCreatedBy_Id(userId: String): List<Course>
 
