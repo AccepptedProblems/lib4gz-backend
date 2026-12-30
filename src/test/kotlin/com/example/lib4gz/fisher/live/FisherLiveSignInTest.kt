@@ -1,5 +1,6 @@
 package com.example.lib4gz.fisher.live
 
+import com.example.lib4gz.auth.repo.UserRepo
 import com.example.lib4gz.auth.job.RefreshTokenCleanupJob
 import com.example.lib4gz.auth.job.RegistrationCleanupJob
 import com.example.lib4gz.board.job.BoardAttachmentSweepJob
@@ -111,6 +112,9 @@ class FisherLiveSignInTest {
 
     @MockitoBean
     lateinit var enrollmentService: EnrollmentService
+
+    @MockitoBean
+    lateinit var userRepo: UserRepo
 
     @LocalServerPort
     var port: Int = 0
@@ -269,6 +273,30 @@ class FisherLiveSignInTest {
         client.send(auth(token(OUT)))
         assertThat(client.closeCode()).isEqualTo(4004)
         assertThat(client.closeReason).isEqualTo("You are not enrolled in this course.")
+    }
+
+    @Test
+    fun `a blocked person is refused with 4004, enrolled or not`() {
+        `when`(userRepo.findBlockedAmong(setOf(IN))).thenReturn(listOf(IN))
+        val client = connect()
+        client.send(auth(token(IN)))
+        assertThat(client.closeCode()).isEqualTo(4004)
+    }
+
+    @Test
+    fun `a person blocked during a game is dropped with 4004`() {
+        val client = connect()
+        client.send(auth(token(IN)))
+        client.send("""{"t":"ping"}""")
+        assertThat(client.next()).isEqualTo("""{"t":"pong"}""")
+        `when`(userRepo.findBlockedAmong(setOf(IN))).thenReturn(listOf(IN))
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+        while (!client.closed.isDone && System.nanoTime() < deadline) {
+            client.send("""{"t":"ping"}""")
+            Thread.sleep(200)
+        }
+        assertThat(client.closeCode()).isEqualTo(4004)
+        assertThat(client.closeReason).isEqualTo("This account is blocked.")
     }
 
     @Test

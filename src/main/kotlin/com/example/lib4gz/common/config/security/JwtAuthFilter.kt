@@ -40,8 +40,7 @@ class JwtAuthFilter(
         try {
             val jwt = getJwtFromRequest(request)
             if (hasText(jwt) && tokenProvider.validateToken(jwt!!)) {
-                addUserIdHeader(wrappedRequest, jwt)
-                setAuthenticateForToken(wrappedRequest, jwt)
+                if (setAuthenticateForToken(wrappedRequest, jwt)) addUserIdHeader(wrappedRequest, jwt)
             }
         } catch (ex: Exception) {
             val log: Logger = LoggerFactory.getLogger(JwtAuthFilter::class.java)
@@ -65,15 +64,18 @@ class JwtAuthFilter(
         request.servletPath.contains("/v1/register") || request.servletPath.contains("/v1/login")
 
 
-    private fun setAuthenticateForToken(request: HttpServletRequest, jwt: String) {
+    /** False for a blocked account: the request goes on as if it carried no token. */
+    private fun setAuthenticateForToken(request: HttpServletRequest, jwt: String): Boolean {
         val username = tokenProvider.getUsernameFromToken(jwt)
         val userDetails: UserDetails = userDetailsService.loadUserByUsername(username)
+        if (!userDetails.isEnabled) return false
         val authentication = UsernamePasswordAuthenticationToken(
             userDetails, null,
             userDetails.authorities
         )
         authentication.details = WebAuthenticationDetailsSource().buildDetails(request)
         SecurityContextHolder.getContext().authentication = authentication
+        return true
     }
 
     private fun getJwtFromRequest(request: HttpServletRequest): String? {

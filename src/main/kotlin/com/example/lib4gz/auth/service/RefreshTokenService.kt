@@ -105,6 +105,7 @@ class RefreshTokenServiceImpl(
         val user = userRepo.findById(userId).orElseThrow {
             ResponseStatusException(HttpStatus.UNAUTHORIZED, SESSION_ENDED)
         }
+        if (user.isBlocked()) throw ResponseStatusException(HttpStatus.UNAUTHORIZED, SESSION_ENDED)
         return LoginResponse(user.toResponse(), jwtProvider.generateAccessToken(user), issue(user.id))
     }
 

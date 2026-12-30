@@ -15,6 +15,7 @@ import com.example.lib4gz.auth.service.AuthService
 import com.example.lib4gz.auth.service.GoogleAuthService
 import com.example.lib4gz.auth.service.RefreshTokenService
 import com.example.lib4gz.auth.service.RegistrationService
+import com.example.lib4gz.common.activity.ActivityService
 import com.example.lib4gz.common.config.common.PZRequestHeader
 import org.springframework.http.HttpStatus
 import org.springframework.web.bind.annotation.*
@@ -26,17 +27,18 @@ class AuthController(
     private val authService: AuthService,
     private val registrationService: RegistrationService,
     private val googleAuthService: GoogleAuthService,
-    private val refreshTokenService: RefreshTokenService
+    private val refreshTokenService: RefreshTokenService,
+    private val activityService: ActivityService
 ) {
     @PostMapping("/login")
     fun login(@RequestBody loginReq: LoginReq): Mono<LoginResponse> {
-        return authService.auth(loginReq)
+        return authService.auth(loginReq).doOnNext(::recordVisit)
     }
 
     // The two Google actions are custom methods on one resource, hence the colon.
     @PostMapping("/google:sign-in")
     fun googleSignIn(@RequestBody request: GoogleSignInRequest): Mono<GoogleSignInResponse> {
-        return googleAuthService.signIn(request.idToken)
+        return googleAuthService.signIn(request.idToken).doOnNext { it.login?.let(::recordVisit) }
     }
 
     /** Needs a token, unlike everything else here: it changes the caller's own account. */
@@ -60,13 +62,13 @@ class AuthController(
 
     @PostMapping("/register/complete")
     fun completeRegistration(@RequestBody request: CompleteRegistrationRequest): Mono<LoginResponse> {
-        return registrationService.complete(request)
+        return registrationService.complete(request).doOnNext(::recordVisit)
     }
 
     /** Public, so it works with an expired access token. Single use: the response carries the next refresh token. */
     @PostMapping("/refresh-token")
     fun refreshToken(@RequestBody request: RefreshTokenRequest): Mono<LoginResponse> {
-        return refreshTokenService.refresh(request.refreshToken)
+        return refreshTokenService.refresh(request.refreshToken).doOnNext(::recordVisit)
     }
 
     /** Public, so a browser whose access token has expired can still sign out. */
@@ -75,4 +77,6 @@ class AuthController(
     fun logout(@RequestBody request: RefreshTokenRequest): Mono<Void> {
         return refreshTokenService.logout(request.refreshToken)
     }
+
+    private fun recordVisit(login: LoginResponse) = activityService.recordVisit(login.user.id)
 }

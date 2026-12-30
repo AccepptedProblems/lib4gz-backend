@@ -62,6 +62,9 @@ springdoc:
     enabled: ${API_DOCS_ENABLED:false}
 
 application:
+  # The day a visit counts for (common/activity). Changing it moves only the days still to come.
+  activity:
+    zone: Asia/Ho_Chi_Minh
   security:
     jwt:
       secret-key: ${JWT_SECRET_KEY}

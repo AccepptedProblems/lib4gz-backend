@@ -10,7 +10,6 @@ import reactor.core.publisher.Mono
 
 /**
  * `/me` endpoints always act on the authenticated caller (X-User-Id from JwtAuthFilter).
- * Spring matches the literal `me` segment before `/{userId}`.
  * Connecting a Google account (which is also how the email changes) lives in AuthController.
  */
 @RestController
@@ -35,13 +34,5 @@ class UserController(
     @GetMapping("/me/courses")
     fun getMyCourses(@RequestHeader(PZRequestHeader.USER_ID) userId: String): Mono<MeCoursesResponse> {
         return userService.getMyCourses(userId)
-    }
-
-    @PostMapping("/{userId}/grant-teacher")
-    fun grantTeacherRole(
-        @PathVariable userId: String,
-        @RequestHeader(PZRequestHeader.USER_ID) requesterId: String
-    ): Mono<UserResponse> {
-        return userService.grantTeacherRole(requesterId, userId)
     }
 }

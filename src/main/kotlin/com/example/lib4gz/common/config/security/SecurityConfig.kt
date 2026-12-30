@@ -31,19 +31,19 @@ class SecurityConfig(
             .csrf { obj -> obj.disable() }
             .cors { it.configurationSource(corsConfigurationSource()) }
             .authorizeHttpRequests { req ->
+                // First: the request was already checked when it came in, and this pass carries no sign-in.
+                req.dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.FORWARD).permitAll()
+
                 // Apply whitelist URLs
                 req.requestMatchers(*config.permittedEndpoints.toTypedArray()).permitAll()
 
                 // Apply role-based access rules
                 config.authorizedEndpoints.forEach { rule ->
                     req.requestMatchers(rule.endpoint)
-                        .hasAnyRole(*rule.roles.toTypedArray())
+                        .hasAnyAuthority(*rule.roles.toTypedArray())
                 }
 
-                req.dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.FORWARD).permitAll()
-                    .anyRequest()
-                    .authenticated()
-
+                req.anyRequest().authenticated()
             }
             .exceptionHandling { exception -> exception.authenticationEntryPoint(authEntryPoint) }
             .authenticationProvider(authenticationProvider)

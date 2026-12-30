@@ -52,7 +52,8 @@ class FisherLiveConfig(
     fun fisherLiveRooms(backend: LiveBackend, clock: LiveClock) = LiveRooms(properties.rules, backend, clock)
 
     @Bean
-    fun fisherLiveHandler(rooms: FisherLiveRooms) = FisherLiveHandler(properties, jwtProvider, enrollmentService, rooms)
+    fun fisherLiveHandler(rooms: FisherLiveRooms, userRepo: UserRepo) =
+        FisherLiveHandler(properties, jwtProvider, enrollmentService, rooms) { userRepo.findBlockedAmong(it) }
 
     override fun registerWebSocketHandlers(registry: WebSocketHandlerRegistry) {
         val handler = handlers.getObject()

@@ -1,7 +1,6 @@
 package com.example.lib4gz.common.config.security
 
 import com.example.lib4gz.auth.model.entity.User
-import com.example.lib4gz.auth.model.entity.UserStatus
 import com.example.lib4gz.auth.model.mapper.toResponse
 import com.example.lib4gz.auth.model.payload.UserResponse
 import org.springframework.security.core.GrantedAuthority
@@ -41,6 +40,6 @@ class CustomUserDetails(private val user: User): UserDetails {
     }
 
     override fun isEnabled(): Boolean {
-        return user.status == UserStatus.ACTIVE
+        return !user.isBlocked()
     }
 }

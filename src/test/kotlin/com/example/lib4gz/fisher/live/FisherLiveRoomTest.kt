@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import com.example.lib4gz.auth.repo.UserRepo
 import com.example.lib4gz.courses.service.EnrollmentService
 import com.example.lib4gz.fisher.engine.GameState
 import com.example.lib4gz.fisher.engine.Kind
@@ -90,6 +91,9 @@ class FisherLiveRoomTest {
 
     @MockitoBean
     lateinit var enrollmentService: EnrollmentService
+
+    @MockitoBean
+    lateinit var userRepo: UserRepo
 
     @LocalServerPort
     var port: Int = 0

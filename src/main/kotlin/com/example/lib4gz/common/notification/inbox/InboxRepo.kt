@@ -5,6 +5,9 @@ import com.fasterxml.jackson.module.kotlin.readValue
 import jakarta.persistence.EntityManager
 import org.springframework.stereotype.Repository
 
+/** How long an announcement with no end date stays in the bell. */
+const val ANNOUNCEMENT_LIFE_MS = 90L * 24 * 60 * 60 * 1000
+
 /** Sort values of the last item of a page: the next page starts after it. */
 data class InboxKey(val at: Long, val id: String)
 
@@ -114,8 +117,6 @@ class InboxRepo(private val em: EntityManager, private val objectMapper: ObjectM
     }
 
     private companion object {
-        const val ANNOUNCEMENT_LIFE_MS = 90L * 24 * 60 * 60 * 1000
-
         /** When the caller last opened the bell, 0 for never. */
         const val SEEN_AT =
             "COALESCE((SELECT c.seen_at FROM notification_cursors c WHERE c.user_id = :caller), 0)"

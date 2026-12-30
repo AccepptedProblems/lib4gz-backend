@@ -20,6 +20,7 @@
     "/error"
   ],
   "authorizedEndpoints": [
+    { "endpoint": "/v1/admin/**", "roles": ["ADMIN"] }
   ],
   "cors": {
     "allowedOriginPatterns": [

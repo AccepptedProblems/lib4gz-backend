@@ -37,7 +37,8 @@ import java.util.concurrent.atomic.AtomicInteger
  *    `choose` or `check` is there and not a boolean is 4008.
  * 4. The enrolment check runs on Reactor's bounded elastic threads; messages that arrive meanwhile
  *    wait, in order, and reach [rooms] after [FisherLiveRooms.signedIn]. Not enrolled: 4004.
- * 5. Signed in: the place is given back, and a connection silent for `silent-ms` is dropped.
+ * 5. Signed in: the place is given back, and a connection silent for `silent-ms` is dropped. A person an
+ *    admin blocks meanwhile is closed with 4004 within `BLOCK_CHECK_MS`.
  *
  * Every message, before and after sign-in, must fit `max-message-bytes` and be a JSON object with a
  * known `t`, else 4008.
@@ -46,7 +47,8 @@ class FisherLiveHandler(
     private val properties: FisherProperties,
     private val jwtProvider: JwtProvider,
     private val enrollmentService: EnrollmentService,
-    private val rooms: FisherLiveRooms
+    private val rooms: FisherLiveRooms,
+    private val blockedAmong: (Set<String>) -> Collection<String> = { emptyList() }
 ) : WebSocketHandler, HandshakeInterceptor, DisposableBean {
 
     private val logger = LoggerFactory.getLogger(FisherLiveHandler::class.java)
@@ -63,6 +65,7 @@ class FisherLiveHandler(
 
     init {
         sweeper.scheduleWithFixedDelay(::sweep, SWEEP_MS, SWEEP_MS, TimeUnit.MILLISECONDS)
+        sweeper.scheduleWithFixedDelay(::dropBlocked, BLOCK_CHECK_MS, BLOCK_CHECK_MS, TimeUnit.MILLISECONDS)
     }
 
     /** Connections holding one of the `max-unsigned` places. */
@@ -199,7 +202,7 @@ class FisherLiveHandler(
         connection.signedInAs = userId
         connection.state = State.CHECKING
         connection.lastHeard = System.nanoTime()
-        Mono.fromCallable { enrollmentService.isEnrolledInCourse(connection.courseId, userId) }
+        Mono.fromCallable { blockedAmong(setOf(userId)).isEmpty() && enrollmentService.isEnrolledInCourse(connection.courseId, userId) }
             .subscribeOn(Schedulers.boundedElastic())
             .subscribe(
                 { enrolled -> admit(connection, enrolled) },
@@ -274,6 +277,24 @@ class FisherLiveHandler(
         } catch (e: Throwable) {
             logger.error("Live sweep failed", e)
         }
+    }
+
+    private val checkingBlocks = AtomicBoolean(false)
+
+    /** Off the sweeper's thread, so a slow database never delays the alive check. */
+    private fun dropBlocked() {
+        val signedIn = connections.values.filter { it.state == State.SIGNED && !it.outbox.closing }
+        if (signedIn.isEmpty() || !checkingBlocks.compareAndSet(false, true)) return
+        Mono.fromCallable { blockedAmong(signedIn.mapTo(HashSet()) { it.userId }).toSet() }
+            .subscribeOn(Schedulers.boundedElastic())
+            .doFinally { checkingBlocks.set(false) }
+            .subscribe(
+                { blocked ->
+                    signedIn.filter { it.userId in blocked }
+                        .forEach { it.close(LiveProtocol.REFUSED, "This account is blocked.") }
+                },
+                { error -> logger.error("Live block check failed", error) }
+            )
     }
 
     private fun notUnderstood(connection: Connection) =
@@ -356,6 +377,9 @@ class FisherLiveHandler(
 
         /** How often the alive check looks at every connection. */
         const val SWEEP_MS = 250L
+
+        /** How often the people in live games are checked against the blocked ones. */
+        const val BLOCK_CHECK_MS = 5_000L
 
         /** A connection whose sends queue past this many characters is dropped. */
         const val MAX_QUEUED_CHARS = 65_536

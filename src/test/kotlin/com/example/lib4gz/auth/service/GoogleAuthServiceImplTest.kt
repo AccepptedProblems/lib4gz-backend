@@ -2,12 +2,14 @@ package com.example.lib4gz.auth.service
 
 import com.example.lib4gz.auth.model.entity.PendingRegistration
 import com.example.lib4gz.auth.model.entity.User
+import com.example.lib4gz.auth.model.entity.UserStatus
 import com.example.lib4gz.auth.repo.PendingRegistrationRepo
 import com.example.lib4gz.auth.repo.UserRepo
 import com.example.lib4gz.common.config.security.GoogleIdentity
 import com.example.lib4gz.common.config.security.GoogleTokenVerifier
 import com.example.lib4gz.common.config.security.JwtProvider
 import com.example.lib4gz.common.exception.BusinessException
+import com.example.lib4gz.common.exception.UnauthorizedException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
 import com.example.lib4gz.common.notification.NotifierService
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -90,6 +92,14 @@ class GoogleAuthServiceImplTest {
             assertEquals("usr_alice", response.login!!.user.id)
             assertEquals("refresh-usr_alice", response.login!!.refreshToken.token)
             assertNull(response.registration)
+        }
+
+        @Test
+        fun `a blocked user is refused`() {
+            `when`(verifier.verify("token")).thenReturn(identity)
+            `when`(userRepo.findByGoogleId("g-123")).thenReturn(user(googleId = "g-123").apply { status = UserStatus.BANNED })
+
+            assertThrows(UnauthorizedException::class.java) { service.signIn("token").block() }
         }
 
         @Test

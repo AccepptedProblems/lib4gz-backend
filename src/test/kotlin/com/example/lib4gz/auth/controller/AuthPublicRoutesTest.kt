@@ -8,6 +8,7 @@ import com.example.lib4gz.auth.model.payload.Token
 import com.example.lib4gz.auth.model.payload.UserResponse
 import com.example.lib4gz.auth.service.RefreshTokenService
 import com.example.lib4gz.board.job.BoardAttachmentSweepJob
+import com.example.lib4gz.common.activity.ActivityService
 import com.example.lib4gz.common.notification.inbox.InboxCleanupJob
 import com.example.lib4gz.exercise.job.AttachmentSweepJob
 import org.junit.jupiter.api.Test
@@ -54,6 +55,9 @@ class AuthPublicRoutesTest {
 
     @MockitoBean
     private lateinit var inboxCleanupJob: InboxCleanupJob
+
+    @MockitoBean
+    private lateinit var activityService: ActivityService
 
     @MockitoBean
     private lateinit var refreshTokenService: RefreshTokenService

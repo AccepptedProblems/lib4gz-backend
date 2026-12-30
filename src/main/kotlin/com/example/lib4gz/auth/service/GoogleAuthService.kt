@@ -14,6 +14,7 @@ import com.example.lib4gz.common.config.security.GoogleTokenVerifier
 import com.example.lib4gz.common.config.security.JwtProvider
 import com.example.lib4gz.common.exception.BusinessException
 import com.example.lib4gz.common.exception.ResourceNotFoundException
+import com.example.lib4gz.common.exception.UnauthorizedException
 import com.example.lib4gz.common.notification.NotifierService
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
@@ -62,7 +63,10 @@ class GoogleAuthServiceImpl(
             val email = normalizedEmail(identity)
 
             transactionTemplate.execute {
-                userRepo.findByGoogleId(identity.sub)?.let { return@execute GoogleSignInResponse(login = login(it)) }
+                userRepo.findByGoogleId(identity.sub)?.let {
+                    if (it.isBlocked()) throw UnauthorizedException(ACCOUNT_BLOCKED)
+                    return@execute GoogleSignInResponse(login = login(it))
+                }
 
                 // Never joined here, whatever the account's verified flag: connecting a Google account
                 // is an explicit action by the signed-in owner (see connect).

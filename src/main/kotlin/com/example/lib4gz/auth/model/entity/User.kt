@@ -2,11 +2,14 @@ package com.example.lib4gz.auth.model.entity
 
 import jakarta.persistence.*
 import org.hibernate.annotations.BatchSize
+import org.hibernate.annotations.DynamicUpdate
 import org.hibernate.annotations.SQLDelete
 import java.time.Instant
 import com.example.lib4gz.common.utils.IdGenerator
 
+// Only changed columns are written: a profile save must not put back the status an admin just changed.
 @Entity
+@DynamicUpdate
 @Table(name = "users")
 @SQLDelete(sql = "UPDATE users SET deleted_at = (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint WHERE id = ?")
 data class User(
@@ -65,6 +68,7 @@ data class User(
     fun hasRole(role: UserRole): Boolean = roles.contains(role)
     fun isAdmin(): Boolean = hasRole(UserRole.ADMIN)
     fun isTeacher(): Boolean = hasRole(UserRole.TEACHER)
+    fun isBlocked(): Boolean = status == UserStatus.BANNED
 }
 
 enum class UserRole {
